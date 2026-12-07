@@ -5,6 +5,7 @@
 pub mod db;
 pub mod http;
 pub mod paths;
+pub mod player;
 pub mod queries;
 pub mod scan;
 pub mod settings;
@@ -29,6 +30,8 @@ pub enum NariError {
     Tag(#[from] lofty::error::LoftyError),
     #[error("walk: {0}")]
     Walk(#[from] walkdir::Error),
+    #[error("mpv: {0}")]
+    Mpv(#[from] libmpv2::Error),
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),
     #[error("http: {0}")]
