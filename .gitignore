@@ -1,0 +1,37 @@
+# Rust
+/target
+**/*.rs.bk
+*.pdb
+
+# libmpv binary shipped next to the exe
+/libmpv*.dll
+*.dll
+!resources/**
+
+# Packaging output
+/dist
+/out
+/release
+
+# Editor
+.vscode/*
+!.vscode/settings.json
+.idea/
+*.swp
+
+# Logs
+/logs
+*.log
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Local agent notes, kept on disk but not published
+/AGENTS.md
+/DESIGN.md
+/FEATURES.md
+/PLAN.md
+/PROGRESS.md
+/memory.md
+/docs/

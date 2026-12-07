@@ -1,0 +1,23 @@
+[package]
+name = "spikes"
+description = "Throwaway measurements that decide Nari's architecture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "spike_idle"
+path = "src/bin/idle.rs"
+
+[[bin]]
+name = "spike_grid"
+path = "src/bin/grid.rs"
+
+[[bin]]
+name = "spike_mpv"
+path = "src/bin/mpv.rs"
+
+[dependencies]
+ryuko = { workspace = true }
+libmpv2 = { workspace = true }
