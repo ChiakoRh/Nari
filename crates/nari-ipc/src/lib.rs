@@ -14,6 +14,8 @@ pub struct Song {
     pub artists: Vec<String>,
     pub album: Option<String>,
     pub album_artists: Vec<String>,
+    pub cover_path: Option<String>,
+    pub accent: Option<String>,
     pub genres: Vec<String>,
     pub duration_secs: f64,
     pub track_number: Option<i64>,

@@ -7,9 +7,7 @@ use std::time::Duration;
 use nari_core::player::Player;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let file = std::env::args()
-        .nth(1)
-        .expect("usage: player <audio file>");
+    let file = std::env::args().nth(1).expect("usage: player <audio file>");
     let mut player = Player::new()?;
     player.play(Path::new(&file))?;
     println!("playing   {}", file);

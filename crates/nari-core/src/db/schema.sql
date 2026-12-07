@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS songs (
     file_created_at INTEGER NOT NULL,
     file_modified_at INTEGER NOT NULL,
     file_size INTEGER NOT NULL DEFAULT 0,
+    cover_path TEXT,
+    accent TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );

@@ -230,7 +230,6 @@ impl Settings {
         self.recent_searches.insert(0, query.to_string());
         self.recent_searches.truncate(10);
     }
-
 }
 
 use rusqlite::OptionalExtension;
@@ -260,8 +259,10 @@ mod tests {
     fn settings_persist_in_database() {
         let dir = std::env::temp_dir().join(format!("nari-settings-{}", std::process::id()));
         let db = Database::open_at(&dir.join("test.db")).unwrap();
-        let mut settings = Settings::default();
-        settings.theme = Theme::Light;
+        let settings = Settings {
+            theme: Theme::Light,
+            ..Settings::default()
+        };
         settings.save(&db).unwrap();
         assert_eq!(Settings::load(&db).unwrap().theme, Theme::Light);
     }

@@ -54,6 +54,14 @@ impl Player {
         Ok(())
     }
 
+    /// Jump to a queue entry without reloading the queue, so gapless and the
+    /// rest of the list survive.
+    pub fn play_index(&self, index: usize) -> Result<()> {
+        self.mpv.set_property("playlist-pos", index as i64)?;
+        self.mpv.set_property("pause", false)?;
+        Ok(())
+    }
+
     pub fn pause(&self) -> Result<()> {
         Ok(self.mpv.set_property("pause", true)?)
     }
@@ -90,9 +98,7 @@ impl Player {
     }
 
     pub fn set_volume(&self, volume: f64) -> Result<()> {
-        Ok(self
-            .mpv
-            .set_property("volume", volume.clamp(0.0, 100.0))?)
+        Ok(self.mpv.set_property("volume", volume.clamp(0.0, 100.0))?)
     }
 
     pub fn volume(&self) -> f64 {

@@ -12,12 +12,13 @@ pub mod settings;
 
 pub use db::Database;
 pub use http::{client as http_client, resolve_proxy};
+pub use nari_ipc as ipc;
 
 pub const APP_NAME: &str = "Nari";
 
 pub const DEFAULT_MUSIC_EXTENSIONS: &[&str] = &[
-    "mp3", "mp2", "flac", "m4a", "m4r", "aac", "ogg", "oga", "opus", "wav", "wma", "aiff",
-    "aif", "alac", "ape", "wv", "mka", "mpc", "tta", "dsf", "dff", "ac3", "dts",
+    "mp3", "mp2", "flac", "m4a", "m4r", "aac", "ogg", "oga", "opus", "wav", "wma", "aiff", "aif",
+    "alac", "ape", "wv", "mka", "mpc", "tta", "dsf", "dff", "ac3", "dts",
 ];
 
 #[derive(Debug, thiserror::Error)]

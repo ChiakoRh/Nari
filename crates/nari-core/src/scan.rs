@@ -43,7 +43,7 @@ pub fn normalize_album_title(raw: &str) -> String {
     let title = raw.trim();
     let lower = title.to_ascii_lowercase();
 
-    for marker in ["(cd", "(disc", "(disk", "[cd"] {
+    for marker in ["(cd", "(disc", "(disk", "[cd", "[disc", "[disk"] {
         if let Some(index) = lower.rfind(marker) {
             let tail = &title[index..];
             if tail.ends_with(')') || tail.ends_with(']') {
@@ -55,6 +55,35 @@ pub fn normalize_album_title(raw: &str) -> String {
         }
     }
     title.to_string()
+}
+
+fn dominant_hex(image: &image::DynamicImage) -> String {
+    let small = image
+        .resize_exact(32, 32, image::imageops::FilterType::Triangle)
+        .to_rgb8();
+    let mut best = (0.0f32, (255u8, 140u8, 60u8));
+    for pixel in small.pixels() {
+        let [red, green, blue] = pixel.0;
+        let max = red.max(green).max(blue) as f32;
+        let min = red.min(green).min(blue) as f32;
+        let saturation = if max > 0.0 { (max - min) / max } else { 0.0 };
+        let score = saturation * (max / 255.0);
+        if score > best.0 {
+            best = (score, (red, green, blue));
+        }
+    }
+    format!("#{:02x}{:02x}{:02x}", best.1 .0, best.1 .1, best.1 .2)
+}
+
+fn save_cover(song_id: i64, tag: Option<&lofty::tag::Tag>) -> Option<(String, String)> {
+    let picture = tag?.pictures().first()?;
+    let decoded = image::load_from_memory(picture.data()).ok()?;
+    let thumb = decoded.resize_exact(320, 320, image::imageops::FilterType::Lanczos3);
+    let accent = dominant_hex(&thumb);
+    crate::paths::ensure_dirs().ok()?;
+    let path = crate::paths::cover_cache_dir().join(format!("{song_id}.jpg"));
+    thumb.save(&path).ok()?;
+    Some((path.to_string_lossy().to_string(), accent))
 }
 
 fn ensure_folder(db: &Database, root: &Path) -> Result<i64> {
@@ -187,9 +216,7 @@ fn scan_file(db: &Database, path: &Path, folder_id: i64, file_size: u64) -> Resu
             .and_then(|props| props.audio_bitrate())
             .or_else(|| properties.and_then(|props| props.overall_bitrate())),
     );
-    let channels = properties
-        .and_then(|props| props.channels())
-        .map(i64::from);
+    let channels = properties.and_then(|props| props.channels()).map(i64::from);
     let created = std::fs::metadata(path)?
         .created()?
         .duration_since(std::time::UNIX_EPOCH)
@@ -204,14 +231,29 @@ fn scan_file(db: &Database, path: &Path, folder_id: i64, file_size: u64) -> Resu
              track_number = ?9, folder_id = ?10, file_created_at = ?11,
              file_modified_at = ?12, file_size = ?13, updated_at = ?14 WHERE id = ?15",
             params![
-                title, title.to_lowercase(), duration, sample_rate, bit_rate, channels,
-                year, disk_number, track_number, folder_id, created, modified,
-                file_size as i64, now, id
+                title,
+                title.to_lowercase(),
+                duration,
+                sample_rate,
+                bit_rate,
+                channels,
+                year,
+                disk_number,
+                track_number,
+                folder_id,
+                created,
+                modified,
+                file_size as i64,
+                now,
+                id
             ],
         )?;
-        db.conn.execute("DELETE FROM artists_songs WHERE song_id = ?1", [id])?;
-        db.conn.execute("DELETE FROM genres_songs WHERE song_id = ?1", [id])?;
-        db.conn.execute("DELETE FROM album_songs WHERE song_id = ?1", [id])?;
+        db.conn
+            .execute("DELETE FROM artists_songs WHERE song_id = ?1", [id])?;
+        db.conn
+            .execute("DELETE FROM genres_songs WHERE song_id = ?1", [id])?;
+        db.conn
+            .execute("DELETE FROM album_songs WHERE song_id = ?1", [id])?;
         id
     } else {
         db.conn.execute(
@@ -228,6 +270,13 @@ fn scan_file(db: &Database, path: &Path, folder_id: i64, file_size: u64) -> Resu
         )?;
         db.conn.last_insert_rowid()
     };
+
+    if let Some((cover, accent)) = save_cover(song_id, tag) {
+        db.conn.execute(
+            "UPDATE songs SET cover_path = ?1, accent = ?2 WHERE id = ?3",
+            params![cover, accent, song_id],
+        )?;
+    }
 
     for name in &artists {
         let artist_id = ensure_named(db, "artists", name)?;
@@ -255,6 +304,35 @@ fn scan_file(db: &Database, path: &Path, folder_id: i64, file_size: u64) -> Resu
 }
 
 use rusqlite::OptionalExtension;
+
+pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<ScanSummary> {
+    let folder_id = ensure_folder(db, root)?;
+    let mut summary = ScanSummary::default();
+
+    for entry in walkdir::WalkDir::new(root).follow_links(false) {
+        let entry = entry?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let extension = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !extensions.iter().any(|known| *known == extension) {
+            continue;
+        }
+        let file_size = entry.metadata()?.len();
+        if scan_file(db, path, folder_id, file_size)? {
+            summary.updated += 1;
+        } else {
+            summary.unchanged += 1;
+        }
+    }
+
+    Ok(summary)
+}
 
 #[cfg(test)]
 mod tests {
@@ -288,33 +366,4 @@ mod tests {
         let summary = scan_folder(&db, &dir, &["flac"]).unwrap();
         assert_eq!(summary, ScanSummary::default());
     }
-}
-
-pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<ScanSummary> {
-    let folder_id = ensure_folder(db, root)?;
-    let mut summary = ScanSummary::default();
-
-    for entry in walkdir::WalkDir::new(root).follow_links(false) {
-        let entry = entry?;
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let path = entry.path();
-        let extension = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if !extensions.iter().any(|known| *known == extension) {
-            continue;
-        }
-        let file_size = entry.metadata()?.len();
-        if scan_file(db, path, folder_id, file_size)? {
-            summary.updated += 1;
-        } else {
-            summary.unchanged += 1;
-        }
-    }
-
-    Ok(summary)
 }

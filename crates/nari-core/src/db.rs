@@ -26,8 +26,17 @@ impl Database {
              PRAGMA busy_timeout = 5000;",
         )?;
         conn.execute_batch(include_str!("db/schema.sql"))?;
+        let _ = conn.execute("ALTER TABLE songs ADD COLUMN cover_path TEXT", []);
+        let _ = conn.execute("ALTER TABLE songs ADD COLUMN accent TEXT", []);
         Ok(Self { conn })
     }
+}
+
+pub fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -48,11 +57,4 @@ mod tests {
             .unwrap();
         assert!(count >= 25, "only {count} tables were created");
     }
-}
-
-pub fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }

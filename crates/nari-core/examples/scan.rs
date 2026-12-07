@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use nari_core::{queries, scan, Database, DEFAULT_MUSIC_EXTENSIONS};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = std::env::args()
-        .nth(1)
-        .expect("usage: scan <music folder>");
+    let folder = std::env::args().nth(1).expect("usage: scan <music folder>");
     let root = Path::new(&folder);
 
     let db_path = PathBuf::from("target").join("nari-scan-example.db");
@@ -31,12 +29,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("playlists   {}", playlists.len());
 
     for song in songs.iter().take(5) {
-        println!("  {} | {} | {} s", song.title, song.artists.join(", "), song.duration_secs);
+        println!(
+            "  {} | {} | {} s",
+            song.title,
+            song.artists.join(", "),
+            song.duration_secs
+        );
     }
 
     let started = std::time::Instant::now();
     let found = queries::search_songs(&db, "king gnu")?;
-    println!("search      {} rows in {:?}", found.len(), started.elapsed());
+    println!(
+        "search      {} rows in {:?}",
+        found.len(),
+        started.elapsed()
+    );
 
     Ok(())
 }

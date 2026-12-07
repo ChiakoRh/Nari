@@ -27,7 +27,9 @@ SELECT s.id, s.path, s.title, s.duration, s.track_number, s.disk_number, s.year,
                    JOIN artists ar ON ar.id = ab.artist_id
                    WHERE sl.song_id = s.id)), '') AS album_artists,
        COALESCE((SELECT GROUP_CONCAT(g.name, '|') FROM genres_songs sg
-                 JOIN genres g ON g.id = sg.genre_id WHERE sg.song_id = s.id), '') AS genres
+                 JOIN genres g ON g.id = sg.genre_id WHERE sg.song_id = s.id), '') AS genres,
+       s.cover_path,
+       s.accent
 FROM songs s
 ";
 
@@ -36,6 +38,8 @@ fn map_song(row: &rusqlite::Row<'_>) -> rusqlite::Result<Song> {
     let albums: String = row.get(10)?;
     let album_artists: String = row.get(11)?;
     let genres: String = row.get(12)?;
+    let cover_path: Option<String> = row.get(13)?;
+    let accent: Option<String> = row.get(14)?;
 
     Ok(Song {
         id: row.get(0)?,
@@ -44,6 +48,8 @@ fn map_song(row: &rusqlite::Row<'_>) -> rusqlite::Result<Song> {
         artists: split_concat(artists),
         album: split_concat(albums).into_iter().next(),
         album_artists: split_concat(album_artists),
+        cover_path,
+        accent,
         genres: split_concat(genres),
         duration_secs: row.get(3)?,
         track_number: row.get(4)?,
