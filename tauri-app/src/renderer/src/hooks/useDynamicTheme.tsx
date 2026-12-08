@@ -2,6 +2,9 @@ import { useSuspenseQuery } from '@tanstack/react-query';
 import { useStore } from '@tanstack/react-store';
 import { useCallback, useEffect } from 'react';
 
+import { convertFileSrc } from '@tauri-apps/api/core';
+import { Vibrant } from 'node-vibrant/browser';
+
 import { settingsQuery } from '../queries/settings';
 import { dispatch, store } from '../store/store';
 import storage from '../utils/localStorage';
@@ -194,6 +197,61 @@ export function useDynamicTheme(): UseDynamicThemeReturn {
   );
 
   const currentSongPaletteData = useStore(store, (state) => state.currentSongData.paletteData);
+  const currentSongArtwork = useStore(store, (state) => state.currentSongData.artworkPath);
+  const currentSongId = useStore(store, (state) => state.currentSongData.songId);
+
+  // The backend only stores one accent color per song, so the six swatches that
+  // dynamic themes need are extracted here from the cover the player already
+  // has on screen.
+  useEffect(() => {
+    if (!isImageBasedDynamicThemesEnabled || !currentSongArtwork) return;
+    const hasAllSwatches =
+      currentSongPaletteData &&
+      (['Vibrant', 'LightVibrant', 'DarkVibrant', 'Muted', 'LightMuted', 'DarkMuted'] as const).every(
+        (swatch) => currentSongPaletteData[swatch]
+      );
+    if (hasAllSwatches) return;
+
+    let cancelled = false;
+    const source = /^(https?:|data:|blob:|asset:|tauri:)/i.test(currentSongArtwork)
+      ? currentSongArtwork
+      : convertFileSrc(currentSongArtwork);
+    Vibrant.from(source)
+      .getPalette()
+      .then((palette) => {
+        if (cancelled) return;
+        const swatch = (
+          value: { hex: string; hsl: [number, number, number]; population: number } | null
+        ) =>
+          value
+            ? {
+                hex: value.hex,
+                hsl: value.hsl.map((part) => Math.round(part * 1000) / 1000) as [
+                  number,
+                  number,
+                  number
+                ],
+                population: value.population
+              }
+            : undefined;
+        dispatch({
+          type: 'UPDATE_CURRENT_SONG_PALETTE',
+          data: {
+            paletteId: `song-${currentSongId}`,
+            Vibrant: swatch(palette.Vibrant),
+            LightVibrant: swatch(palette.LightVibrant),
+            DarkVibrant: swatch(palette.DarkVibrant),
+            Muted: swatch(palette.Muted),
+            LightMuted: swatch(palette.LightMuted),
+            DarkMuted: swatch(palette.DarkMuted)
+          }
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isImageBasedDynamicThemesEnabled, currentSongArtwork, currentSongId, currentSongPaletteData]);
 
   useEffect(() => {
     // Reset styles first

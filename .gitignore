@@ -48,3 +48,4 @@ Thumbs.db
 /tauri-app/dist
 /tauri-app/src-tauri/target
 /tauri-app/src-tauri/gen
+/TODO.md

@@ -352,6 +352,29 @@ fn parse_page(name: &str) -> Option<Page> {
     }
 }
 
+/// Screenshot aid: `NARI_DEMO=1` fills an empty queue from the library so the
+/// queue and now-playing pages can be captured without clicking. It never
+/// touches the audio decoder.
+fn demo_queue(state: &mut State) {
+    if state.frame != 2 || state.library.songs.is_empty() || !state.queue.entries().is_empty() {
+        return;
+    }
+    if std::env::var("NARI_DEMO").is_err() {
+        return;
+    }
+    let entries: Vec<nari_core::queue::QueueEntry> = state
+        .library
+        .songs
+        .iter()
+        .take(12)
+        .map(|song| nari_core::queue::QueueEntry {
+            song_id: song.id,
+            path: song.path.clone(),
+        })
+        .collect();
+    state.queue.load(entries, 0);
+}
+
 fn main() {
     env_logger::init();
     log::info!("nari starting");
@@ -379,6 +402,7 @@ fn main() {
         state.load(ui);
         state.sync_player();
         state.poll_jobs(ui);
+        demo_queue(&mut state);
         ui.set_theme(theme::theme_mode(state.theme));
         theme::apply_accent(ui, state.accent);
         shortcuts(ui, &mut state);

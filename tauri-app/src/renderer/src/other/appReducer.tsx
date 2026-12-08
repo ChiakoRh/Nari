@@ -49,6 +49,7 @@ export type AppReducerStateActions =
   | { type: 'UPDATE_SONG_POSITION'; data: number }
   | { type: 'UPDATE_IS_REPEATING_STATE'; data: RepeatTypes }
   | { type: 'TOGGLE_IS_FAVORITE_STATE'; data?: boolean }
+  | { type: 'UPDATE_CURRENT_SONG_PALETTE'; data: PaletteData | undefined }
   | { type: 'TOGGLE_SHUFFLE_STATE'; data?: boolean }
   | { type: 'UPDATE_VOLUME_VALUE'; data: number }
   | { type: 'UPDATE_QUEUE'; data: PlayerQueueJson }
@@ -247,6 +248,14 @@ export const reducer = (state: AppReducer, action: AppReducerStateActions): AppR
         currentSongData: {
           ...state.currentSongData,
           isAFavorite: action.data ?? !state.currentSongData.isAFavorite
+        }
+      };
+    case 'UPDATE_CURRENT_SONG_PALETTE':
+      return {
+        ...state,
+        currentSongData: {
+          ...state.currentSongData,
+          paletteData: action.data
         }
       };
     case 'TOGGLE_SHUFFLE_STATE': {

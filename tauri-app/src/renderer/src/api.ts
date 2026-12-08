@@ -24,10 +24,16 @@ const send = (channel: string, ...args: unknown[]): void => {
 // be kept per callback, not per channel.
 const registry = new Map<Function, { event: string; unlisten: () => void }[]>();
 
-const on = (event: string, callback: Function): void => {
+const on = (event: string, callback: Function, spreadArgs = false): void => {
   const entry = { event, unlisten: () => undefined as void };
   registry.set(callback, [...(registry.get(callback) ?? []), entry]);
-  void listen(event, (payload) => callback({}, payload.payload)).then((unlisten) => {
+  void listen(event, (payload) => {
+    // Nora's IPC hands each argument separately. Multi-argument channels such
+    // as the message channel opt into spreading; everything else gets the
+    // single payload, which is what the data-update listeners expect.
+    if (spreadArgs && Array.isArray(payload.payload)) callback({}, ...payload.payload);
+    else callback({}, payload.payload);
+  }).then((unlisten) => {
     entry.unlisten = unlisten;
   });
 };
@@ -211,7 +217,8 @@ const lyrics = {
 };
 
 const messages = {
-  getMessageFromMain: (callback: Function) => on("app/sendMessageToRendererEvent", callback),
+  getMessageFromMain: (callback: Function) =>
+    on("app/sendMessageToRendererEvent", callback, true),
   removeMessageToRendererEventListener: (callback: Function) =>
     off("app/sendMessageToRendererEvent", callback),
 };

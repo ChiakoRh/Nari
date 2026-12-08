@@ -673,13 +673,26 @@ pub fn api_call(
         "app/updateSongListeningData" => Value::Null,
         "app/resyncSongsLibrary" => {
             let folders = queries::all_folders(&db).map_err(error)?;
+            let mut failed = false;
             for folder in folders {
-                let _ = scan::scan_folder(
+                if scan::scan_folder(
                     &db,
                     Path::new(&folder.path),
                     nari_core::DEFAULT_MUSIC_EXTENSIONS,
-                );
+                )
+                .is_err()
+                {
+                    failed = true;
+                }
             }
+            let _ = app.emit(
+                "app/sendMessageToRendererEvent",
+                if failed {
+                    json!(["FAILURE", Value::Null])
+                } else {
+                    json!(["RESYNC_SUCCESSFUL", Value::Null])
+                },
+            );
             Value::Null
         }
         "app/getBlacklistData" => {

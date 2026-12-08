@@ -152,7 +152,7 @@ pub fn rescan_file(db: &Database, path: &Path) -> Result<bool> {
 
 /// Bumped whenever parsing or tag extraction changes meaning, so an existing
 /// library is re-read instead of keeping rows from an older parser.
-const PARSE_VERSION: i64 = 5;
+const PARSE_VERSION: i64 = 6;
 
 fn scan_file(
     db: &Database,

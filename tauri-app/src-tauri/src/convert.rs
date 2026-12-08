@@ -190,7 +190,10 @@ impl Maps {
     }
 }
 
-fn artwork(path: Option<&str>) -> Value {
+/// `nari://default/<kind>` is resolved to the bundled default cover by `Img.tsx`.
+/// The backend has no access to the renderer's asset URLs, so the marker carries
+/// the kind and the renderer picks the picture.
+fn artwork(path: Option<&str>, kind: &str) -> Value {
     match path {
         Some(path) if !path.is_empty() => json!({
             "isDefaultArtwork": false,
@@ -199,8 +202,8 @@ fn artwork(path: Option<&str>) -> Value {
         }),
         _ => json!({
             "isDefaultArtwork": true,
-            "artworkPath": "",
-            "optimizedArtworkPath": "",
+            "artworkPath": format!("nari://default/{kind}"),
+            "optimizedArtworkPath": format!("nari://default/{kind}"),
         }),
     }
 }
@@ -247,7 +250,7 @@ pub fn song(song: &Song, maps: &Maps) -> Value {
         "createdDate": meta.map(|m| m.file_created_at),
         "modifiedDate": meta.map(|m| m.file_modified_at),
         "addedDate": meta.map(|m| m.created_at).unwrap_or(0),
-        "artworkPaths": artwork(song.cover_path.as_deref()),
+        "artworkPaths": artwork(song.cover_path.as_deref(), "song"),
         "isBlacklisted": song.is_blacklisted,
     })
 }
@@ -311,7 +314,7 @@ pub fn artist(artist: &Artist, maps: &Maps) -> Value {
         "isAFavorite": artist.is_favorite,
         "songs": song_pairs(maps.artist_songs.get(&artist.id)),
         "albums": albums,
-        "artworkPaths": artwork(artist.image_path.as_deref()),
+        "artworkPaths": artwork(artist.image_path.as_deref(), "artist"),
         "onlineArtworkPaths": Value::Null,
     })
 }
@@ -328,7 +331,7 @@ pub fn album(album: &Album, maps: &Maps) -> Value {
         "artists": artists,
         "songs": song_pairs(maps.album_songs.get(&album.id)),
         "year": album.year,
-        "artworkPaths": artwork(album.cover_path.as_deref()),
+        "artworkPaths": artwork(album.cover_path.as_deref(), "album"),
     })
 }
 
@@ -337,7 +340,7 @@ pub fn genre(genre: &Genre, maps: &Maps) -> Value {
         "genreId": genre.id,
         "name": genre.name,
         "songs": song_pairs(maps.genre_songs.get(&genre.id)),
-        "artworkPaths": artwork(None),
+        "artworkPaths": artwork(None, "genre"),
     })
 }
 
@@ -348,7 +351,7 @@ pub fn playlist(playlist: &Playlist, songs: &[i64]) -> Value {
         "songs": songs,
         "createdDate": 0,
         "isArtworkAvailable": playlist.cover_path.is_some(),
-        "artworkPaths": artwork(playlist.cover_path.as_deref()),
+        "artworkPaths": artwork(playlist.cover_path.as_deref(), "playlist"),
     })
 }
 

@@ -28,7 +28,7 @@ const MusixmatchDisclaimerPrompt = () => {
             components={{
               Hyperlink: (
                 <Hyperlink
-                  link="mailto:sandakannipunajith@gmail.com?subject=Regarding Nora"
+                  link="https://github.com/ChiakoRh/Nari/issues/new/choose"
                   linkTitle="Email"
                   noValidityCheck
                 />

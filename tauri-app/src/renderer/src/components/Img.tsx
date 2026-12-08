@@ -5,6 +5,10 @@ import { type MouseEvent as ReactMouseEvent, memo, useRef } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 
 import DefaultImage from '../assets/images/webp/song_cover_default.webp';
+import DefaultAlbumCover from '../assets/images/webp/album_cover_default.webp';
+import DefaultArtistCover from '../assets/images/webp/artist_cover_default.webp';
+import DefaultGenreCover from '../assets/images/webp/genre-cover-default.webp';
+import DefaultPlaylistCover from '../assets/images/webp/playlist_cover_default.webp';
 import log from '../utils/log';
 
 interface ImgProperties {
@@ -101,6 +105,16 @@ const Img = memo((props: ImgProps) => {
   // files through the asset protocol, and it refuses `file:///` outright.
   const resolveSource = (value?: string) => {
     if (!value) return value;
+    // The backend marks a missing cover with the kind of art it wanted, since it
+    // cannot know Vite's asset URLs.
+    if (value.startsWith('nari://default/')) {
+      const kind = value.slice('nari://default/'.length);
+      if (kind === 'artist') return DefaultArtistCover;
+      if (kind === 'album') return DefaultAlbumCover;
+      if (kind === 'genre') return DefaultGenreCover;
+      if (kind === 'playlist') return DefaultPlaylistCover;
+      return DefaultImage;
+    }
     if (/^(https?:|data:|blob:|asset:|tauri:)/i.test(value)) return value;
     if (value.startsWith('nora://localfiles/'))
       return convertFileSrc(

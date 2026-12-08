@@ -16,8 +16,11 @@ async function pages() {
       const response = await fetch(`http://127.0.0.1:${port}/json`);
       const list = await response.json();
       const wanted = process.env.CDP_MATCH ?? "";
+      const exact = process.env.CDP_EXACT === "1";
       const page = list.find(
-        (entry) => entry.type === "page" && entry.url.includes(wanted),
+        (entry) =>
+          entry.type === "page" &&
+          (exact ? entry.url === wanted : entry.url.includes(wanted)),
       );
       if (page) return page;
     } catch {
@@ -82,4 +85,13 @@ if (expression) {
 }
 
 await sleep(seconds * 1000);
+
+const shot = process.env.CDP_SHOT;
+if (shot) {
+  const { writeFileSync } = await import("node:fs");
+  const capture = await send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(shot, Buffer.from(capture.data, "base64"));
+  console.log(`# shot: ${shot}`);
+}
+
 socket.close();

@@ -39,12 +39,16 @@ pub fn dominant_hex(image: &image::DynamicImage) -> String {
 /// Decodes, shrinks and stores a cover, returning its path and accent color.
 /// A file that already exists is reused, which is what keeps identical album
 /// art from being stored once per song.
+///
+/// The cache name carries a version: `cover-` files written before the change
+/// from `resize_exact` (which distorted non-square art) are left unreferenced
+/// and swept by the scan instead of being served again.
 pub fn save_cover_bytes(bytes: &[u8]) -> Option<(String, String)> {
     let decoded = image::load_from_memory(bytes).ok()?;
-    let thumb = decoded.resize_exact(320, 320, image::imageops::FilterType::Lanczos3);
+    let thumb = decoded.resize_to_fill(320, 320, image::imageops::FilterType::Lanczos3);
     let accent = dominant_hex(&thumb);
     crate::paths::ensure_dirs().ok()?;
-    let path = crate::paths::cover_cache_dir().join(format!("cover-{}.jpg", fnv_hex(bytes)));
+    let path = crate::paths::cover_cache_dir().join(format!("cover2-{}.jpg", fnv_hex(bytes)));
     if !path.exists() {
         thumb.save(&path).ok()?;
     }
