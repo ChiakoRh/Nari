@@ -528,7 +528,7 @@ pub fn sort_filter_bar(ui: &mut Ui, state: &mut State, fields: &[(SortField, &st
             "sort_field",
             &labels,
             &mut index,
-            SelectOpts::new().placeholder("Sort"),
+            SelectOpts::new().placeholder("Sort").width(Size::Px(150.0)),
         ) {
             state.sort.field = fields[index as usize].0;
         }
@@ -554,7 +554,9 @@ pub fn sort_filter_bar(ui: &mut Ui, state: &mut State, fields: &[(SortField, &st
             "filter_field",
             &filters,
             &mut filter_index,
-            SelectOpts::new().placeholder("Filter"),
+            SelectOpts::new()
+                .placeholder("Filter")
+                .width(Size::Px(150.0)),
         ) {
             state.filter = match filter_index {
                 1 => Filter::Favorites,

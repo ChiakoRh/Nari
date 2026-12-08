@@ -88,7 +88,7 @@ fn quick_row(ui: &mut Ui, state: &mut State, song: &Song, ids: &[i64]) {
 
 pub fn page(ui: &mut Ui, state: &mut State) {
     let mut latest: Vec<Song> = state.library.songs.clone();
-    latest.sort_by(|a, b| b.id.cmp(&a.id));
+    latest.sort_by_key(|song| std::cmp::Reverse(song.id));
     let picks: Vec<Song> = latest.iter().take(8).cloned().collect();
     let albums: Vec<Album> = state.library.albums.iter().take(5).cloned().collect();
     let artists = state
