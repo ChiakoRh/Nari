@@ -50,7 +50,9 @@ impl Maps {
         };
 
         let mut statement = db.conn.prepare("SELECT id, name FROM artists")?;
-        let rows = statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
         for row in rows {
             let (id, name) = row?;
             maps.artist_ids.entry(name.clone()).or_insert(id);
@@ -58,14 +60,18 @@ impl Maps {
         }
 
         let mut statement = db.conn.prepare("SELECT id, title FROM albums")?;
-        let rows = statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
         for row in rows {
             let (id, title) = row?;
             maps.album_ids.entry(title.to_lowercase()).or_insert(id);
         }
 
         let mut statement = db.conn.prepare("SELECT id, name FROM genres")?;
-        let rows = statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
         for row in rows {
             let (id, name) = row?;
             maps.genre_ids.entry(name.clone()).or_insert(id);
@@ -225,9 +231,10 @@ pub fn song(song: &Song, maps: &Maps) -> Value {
         .iter()
         .map(|name| json!({ "genreId": maps.genre_id(name), "name": name }))
         .collect();
-    let album = song.album.as_ref().map(|title| {
-        json!({ "albumId": maps.album_id(title), "name": title })
-    });
+    let album = song
+        .album
+        .as_ref()
+        .map(|title| json!({ "albumId": maps.album_id(title), "name": title }));
 
     json!({
         "songId": song.id,
