@@ -1,0 +1,38 @@
+[package]
+name = "nari-tauri"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+# Standalone workspace: the Tauri shell must not join the ryuko app's build or
+# its lockfile, otherwise `cargo build --workspace` starts compiling WebView2.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+nari-core = { path = "../../crates/nari-core" }
+nari-ipc = { path = "../../crates/nari-ipc" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+winreg = "0.55"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+# Tag parsing and image decode dominate a scan; unoptimised they take seconds
+# per file instead of milliseconds.
+[profile.dev.package.lofty]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3

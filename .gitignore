@@ -42,3 +42,9 @@ Thumbs.db
 /tauri-spike/src-tauri/target
 /tauri-spike/src-tauri/gen
 
+
+# Tauri app
+/tauri-app/node_modules
+/tauri-app/dist
+/tauri-app/src-tauri/target
+/tauri-app/src-tauri/gen

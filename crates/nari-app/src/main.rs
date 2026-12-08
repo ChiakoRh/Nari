@@ -187,7 +187,7 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                     ui.muted(&clock(state.position));
                     let mut value = state.seek_preview.unwrap_or(state.position as f32);
                     if ui.slider(
-                        "\u{200b}\u{200b}\u{200b}",
+                        " ",
                         &mut value,
                         0.0,
                         state.duration.max(1.0) as f32,
@@ -220,7 +220,7 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                 }
                 let mut volume = state.volume as f32;
                 if ui.slider(
-                    "\u{200b}\u{200b}\u{200b}\u{200b}",
+                    "  ",
                     &mut volume,
                     0.0,
                     100.0,
