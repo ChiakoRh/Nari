@@ -15,6 +15,7 @@ pub mod queries;
 pub mod queue;
 pub mod scan;
 pub mod settings;
+pub mod stats;
 pub mod tags;
 
 pub use db::Database;

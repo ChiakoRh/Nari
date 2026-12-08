@@ -434,12 +434,20 @@ impl State {
             for song in &self.library.songs {
                 if let Some(path) = self.library.cover_path(song) {
                     if !self.covers.contains_key(path) {
-                        if let Some((texture, _, _)) = ui.image_load(path) {
-                            self.covers.insert(path.to_string(), texture);
+                        match ui.image_load(path) {
+                            Some((texture, _, _)) => {
+                                self.covers.insert(path.to_string(), texture);
+                            }
+                            None => log::warn!("image_load failed for {path}"),
                         }
                     }
                 }
             }
+            log::info!(
+                "{} songs, {} cover textures",
+                self.library.songs.len(),
+                self.covers.len()
+            );
             for artist in &self.library.artists {
                 if let Some(path) = &artist.image_path {
                     if let Some((texture, _, _)) = ui.image_load(path) {

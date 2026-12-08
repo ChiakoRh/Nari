@@ -152,7 +152,7 @@ pub fn rescan_file(db: &Database, path: &Path) -> Result<bool> {
 
 /// Bumped whenever parsing or tag extraction changes meaning, so an existing
 /// library is re-read instead of keeping rows from an older parser.
-const PARSE_VERSION: i64 = 3;
+const PARSE_VERSION: i64 = 4;
 
 fn scan_file(
     db: &Database,
@@ -445,6 +445,8 @@ pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<Sc
         .conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let stale = version < PARSE_VERSION;
+    // Repair references before reading files so a forced re-read can fill them.
+    sync_cover_cache(db)?;
 
     for entry in walkdir::WalkDir::new(root).follow_links(false) {
         let entry = entry?;
@@ -487,7 +489,7 @@ pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<Sc
     }
 
     prune_orphans(db)?;
-    prune_covers(db)?;
+    sync_cover_cache(db)?;
     if stale {
         db.conn
             .execute_batch(&format!("PRAGMA user_version = {PARSE_VERSION}"))?;
@@ -519,23 +521,41 @@ fn prune_orphans(db: &Database) -> Result<()> {
     Ok(())
 }
 
-/// Cover files nothing points at any more, left behind by a re-parse or a
-/// removed song. Names are content hashes, so a shared cover is kept as long
-/// as one row still references it.
-fn prune_covers(db: &Database) -> Result<()> {
-    let mut keep: Vec<String> = Vec::new();
-    {
-        let mut statement = db.conn.prepare(
-            "SELECT cover_path FROM songs WHERE cover_path IS NOT NULL
-             UNION SELECT image_path FROM artists WHERE image_path IS NOT NULL",
-        )?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-        for path in rows {
-            if let Some(name) = Path::new(&path?).file_name() {
-                keep.push(name.to_string_lossy().to_string());
+/// Keeps the cover cache consistent with the database.
+///
+/// A referenced file that disappeared (cache cleared by hand, disk cleanup)
+/// is unlinked first, so the next scan extracts the art again instead of
+/// leaving a permanent hole. Unreferenced files are removed only when they are
+/// older than ten minutes, so a file just written by a concurrent scan is
+/// never deleted.
+fn sync_cover_cache(db: &Database) -> Result<()> {
+    let mut referenced: Vec<String> = Vec::new();
+    for (table, column) in [("songs", "cover_path"), ("artists", "image_path")] {
+        let paths: Vec<String> = {
+            let mut statement = db.conn.prepare(&format!(
+                "SELECT {column} FROM {table} WHERE {column} IS NOT NULL"
+            ))?;
+            let rows = statement.query_map([], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for path in paths {
+            if Path::new(&path).exists() {
+                referenced.push(path);
+            } else {
+                db.conn.execute(
+                    &format!("UPDATE {table} SET {column} = NULL WHERE {column} = ?1"),
+                    [&path],
+                )?;
             }
         }
     }
+
+    let keep: Vec<String> = referenced
+        .iter()
+        .filter_map(|path| Path::new(path).file_name())
+        .map(|name| name.to_string_lossy().to_string())
+        .collect();
+
     let Ok(entries) = std::fs::read_dir(crate::paths::cover_cache_dir()) else {
         return Ok(());
     };
@@ -546,7 +566,17 @@ fn prune_covers(db: &Database) -> Result<()> {
                 .trim_end_matches(".jpg")
                 .chars()
                 .all(|c| c.is_ascii_digit());
-        if is_cover && !keep.contains(&name) {
+        if !is_cover || keep.contains(&name) {
+            continue;
+        }
+        let fresh = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .map(|age| age.as_secs() < 600)
+            .unwrap_or(false);
+        if !fresh {
             let _ = std::fs::remove_file(entry.path());
         }
     }

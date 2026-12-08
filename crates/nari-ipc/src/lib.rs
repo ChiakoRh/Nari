@@ -68,6 +68,29 @@ pub struct Playlist {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DayPlays {
+    /// Local date, `YYYY-MM-DD`.
+    pub date: String,
+    pub plays: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListeningTotals {
+    pub plays: i64,
+    pub songs: i64,
+    pub artists: i64,
+    pub albums: i64,
+    pub seconds_listened: i64,
+    pub favorites: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TopEntry<T> {
+    pub item: T,
+    pub plays: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScanProgress {
     pub folder: String,
     pub current: u64,

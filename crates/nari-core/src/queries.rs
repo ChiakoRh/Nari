@@ -195,7 +195,7 @@ pub fn genre_songs(db: &Database, genre_id: i64) -> Result<Vec<Song>> {
 pub fn all_folders(db: &Database) -> Result<Vec<Folder>> {
     let mut statement = db.conn.prepare(
         "SELECT f.id, f.path, (SELECT count(*) FROM songs s WHERE s.folder_id = f.id)
-         FROM music_folders f ORDER BY f.path_ci",
+         FROM music_folders f ORDER BY f.path COLLATE NOCASE",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(Folder {
@@ -285,6 +285,50 @@ pub fn remove_from_playlist(db: &Database, playlist_id: i64, song_id: i64) -> Re
     Ok(())
 }
 
+/// Moves one playlist entry and renumbers the rest so positions stay
+/// contiguous and the new order survives a reload.
+pub fn move_in_playlist(db: &Database, playlist_id: i64, from: usize, to: usize) -> Result<()> {
+    let mut statement = db
+        .conn
+        .prepare("SELECT song_id FROM playlists_songs WHERE playlist_id = ?1 ORDER BY position")?;
+    let rows = statement.query_map(params![playlist_id], |row| row.get::<_, i64>(0))?;
+    let mut ids = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    if from >= ids.len() || to >= ids.len() || from == to {
+        return Ok(());
+    }
+    let song = ids.remove(from);
+    ids.insert(to, song);
+
+    let transaction = db.conn.unchecked_transaction()?;
+    for (index, song_id) in ids.iter().enumerate() {
+        transaction.execute(
+            "UPDATE playlists_songs SET position = ?1 WHERE playlist_id = ?2 AND song_id = ?3",
+            params![index as i64, playlist_id, song_id],
+        )?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Writes an extended M3U. Song paths are absolute because the file may be
+/// opened from anywhere; players that ignore `#EXTINF` still get a plain list.
+pub fn export_playlist(db: &Database, playlist_id: i64, path: &std::path::Path) -> Result<usize> {
+    let songs = playlist_songs(db, playlist_id)?;
+    let mut output = String::from("#EXTM3U\n");
+    for song in &songs {
+        let seconds = song.duration_secs.round() as i64;
+        let artist = song.artists.join(", ");
+        let label = if artist.is_empty() {
+            song.title.clone()
+        } else {
+            format!("{artist} - {}", song.title)
+        };
+        output.push_str(&format!("#EXTINF:{seconds},{label}\n{}\n", song.path));
+    }
+    std::fs::write(path, output)?;
+    Ok(songs.len())
+}
+
 pub fn set_favorite(db: &Database, song_id: i64, value: bool) -> Result<()> {
     db.conn.execute(
         "UPDATE songs SET is_favorite = ?1, is_favorite_updated_at = ?2, updated_at = ?2
@@ -344,4 +388,159 @@ pub fn song_by_id(db: &Database, song_id: i64) -> Result<Option<Song>> {
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .next())
+}
+
+pub fn album_by_id(db: &Database, album_id: i64) -> Result<Option<Album>> {
+    Ok(all_albums(db)?
+        .into_iter()
+        .find(|album| album.id == album_id))
+}
+
+pub fn artist_by_id(db: &Database, artist_id: i64) -> Result<Option<Artist>> {
+    Ok(all_artists(db)?
+        .into_iter()
+        .find(|artist| artist.id == artist_id))
+}
+
+pub fn genre_by_id(db: &Database, genre_id: i64) -> Result<Option<Genre>> {
+    Ok(all_genres(db)?
+        .into_iter()
+        .find(|genre| genre.id == genre_id))
+}
+
+pub fn folder_by_id(db: &Database, folder_id: i64) -> Result<Option<Folder>> {
+    Ok(all_folders(db)?
+        .into_iter()
+        .find(|folder| folder.id == folder_id))
+}
+
+/// Registers a folder before its first scan. Idempotent, so adding the same
+/// path twice keeps one row and one id.
+pub fn add_folder(db: &Database, path: &str) -> Result<i64> {
+    let now = crate::db::now_secs();
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string());
+    db.conn.execute(
+        "INSERT INTO music_folders (path, name, created_at, updated_at, is_blacklisted_updated_at)
+         VALUES (?1, ?2, ?3, ?3, ?3) ON CONFLICT(path) DO NOTHING",
+        params![path, name, now],
+    )?;
+    Ok(db.conn.query_row(
+        "SELECT id FROM music_folders WHERE path = ?1",
+        params![path],
+        |row| row.get(0),
+    )?)
+}
+
+/// Drops a folder and every song that came from it. The tag cache, history and
+/// playlists are left alone: the songs may come back under a different folder.
+pub fn remove_folder(db: &Database, folder_id: i64) -> Result<usize> {
+    let transaction = db.conn.unchecked_transaction()?;
+    transaction.execute("DELETE FROM songs WHERE folder_id = ?1", params![folder_id])?;
+    let removed = transaction.changes() as usize;
+    transaction.execute(
+        "DELETE FROM music_folders WHERE id = ?1",
+        params![folder_id],
+    )?;
+    transaction.commit()?;
+    Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_db(name: &str) -> Database {
+        let dir = std::env::temp_dir().join(format!("nari-queries-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Database::open_at(&dir.join("test.db")).unwrap()
+    }
+
+    fn insert_song(db: &Database, path: &str, title: &str) {
+        let now = crate::db::now_secs();
+        db.conn
+            .execute(
+                "INSERT INTO songs (path, title, title_ci, is_blacklisted_updated_at,
+                                    is_favorite_updated_at, file_created_at, file_modified_at,
+                                    created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4, ?4, ?4, ?4, ?4)",
+                params![path, title, title.to_lowercase(), now],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn playlist_move_renumbers_positions() {
+        let db = test_db("move");
+        for title in ["A", "B", "C"] {
+            insert_song(&db, &format!("C:/music/{title}.flac"), title);
+        }
+        let playlist = create_playlist(&db, "Mix").unwrap();
+        for id in 1..=3 {
+            add_to_playlist(&db, playlist, id).unwrap();
+        }
+
+        move_in_playlist(&db, playlist, 0, 2).unwrap();
+        let order: Vec<i64> = playlist_songs(&db, playlist)
+            .unwrap()
+            .into_iter()
+            .map(|song| song.id)
+            .collect();
+        assert_eq!(order, vec![2, 3, 1]);
+
+        let mut statement = db
+            .conn
+            .prepare(
+                "SELECT position FROM playlists_songs WHERE playlist_id = ?1 ORDER BY position",
+            )
+            .unwrap();
+        let positions: Vec<i64> = statement
+            .query_map(params![playlist], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(positions, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn export_writes_one_extension_line_per_song() {
+        let db = test_db("export");
+        insert_song(&db, "C:/music/A.flac", "A");
+        let playlist = create_playlist(&db, "Mix").unwrap();
+        add_to_playlist(&db, playlist, 1).unwrap();
+
+        let path = std::env::temp_dir().join(format!("nari-export-{}.m3u", std::process::id()));
+        let written = export_playlist(&db, playlist, &path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(written, 1);
+        assert!(text.starts_with("#EXTM3U\n"));
+        assert!(text.contains("#EXTINF:0,A\nC:/music/A.flac\n"));
+    }
+
+    #[test]
+    fn add_folder_is_idempotent_and_remove_drops_its_songs() {
+        let db = test_db("folders");
+        let first = add_folder(&db, "C:/music").unwrap();
+        let again = add_folder(&db, "C:/music").unwrap();
+        assert_eq!(first, again);
+
+        let now = crate::db::now_secs();
+        db.conn
+            .execute(
+                "INSERT INTO songs (path, title, title_ci, folder_id, is_blacklisted_updated_at,
+                                    is_favorite_updated_at, file_created_at, file_modified_at,
+                                    created_at, updated_at)
+                 VALUES ('C:/music/A.flac', 'A', 'a', ?1, ?2, ?2, ?2, ?2, ?2, ?2)",
+                params![first, now],
+            )
+            .unwrap();
+        assert_eq!(remove_folder(&db, first).unwrap(), 1);
+        assert!(all_folders(&db).unwrap().is_empty());
+        assert!(all_songs(&db).unwrap().is_empty());
+    }
 }

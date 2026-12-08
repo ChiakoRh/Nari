@@ -35,3 +35,10 @@ Thumbs.db
 /PROGRESS.md
 /memory.md
 /docs/
+
+# Tauri spike
+/tauri-spike/node_modules
+/tauri-spike/dist
+/tauri-spike/src-tauri/target
+/tauri-spike/src-tauri/gen
+

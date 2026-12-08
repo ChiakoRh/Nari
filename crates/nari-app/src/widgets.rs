@@ -14,7 +14,7 @@ use ryuko::{
 
 use crate::state::{Filter, Library, Page, Sort, SortField, State};
 
-pub const SONG_ROW_HEIGHT: f32 = 56.0;
+pub const SONG_ROW_HEIGHT: f32 = 64.0;
 
 pub fn shorten(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
