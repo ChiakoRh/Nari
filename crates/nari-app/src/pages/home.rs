@@ -99,9 +99,18 @@ fn quick_row(ui: &mut Ui, state: &mut State, song: &Song, ids: &[i64]) {
 }
 
 pub fn page(ui: &mut Ui, state: &mut State) {
-    let mut latest: Vec<Song> = state.library.songs.clone();
-    latest.sort_by_key(|song| std::cmp::Reverse(song.id));
-    let picks: Vec<Song> = latest.iter().take(8).cloned().collect();
+    // Newest eight without cloning or sorting the whole library: the clone was
+    // the page's biggest per-frame allocation on a large collection.
+    let mut picks: Vec<Song> = Vec::with_capacity(8);
+    for song in &state.library.songs {
+        let at = picks.partition_point(|other| other.id > song.id);
+        if at < 8 {
+            picks.insert(at, song.clone());
+            if picks.len() > 8 {
+                picks.pop();
+            }
+        }
+    }
     let albums: Vec<Album> = state.library.albums.iter().take(5).cloned().collect();
     let artists = state
         .library
