@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
 use lofty::tag::Accessor;
@@ -57,33 +58,12 @@ pub fn normalize_album_title(raw: &str) -> String {
     title.to_string()
 }
 
-fn dominant_hex(image: &image::DynamicImage) -> String {
-    let small = image
-        .resize_exact(32, 32, image::imageops::FilterType::Triangle)
-        .to_rgb8();
-    let mut best = (0.0f32, (255u8, 140u8, 60u8));
-    for pixel in small.pixels() {
-        let [red, green, blue] = pixel.0;
-        let max = red.max(green).max(blue) as f32;
-        let min = red.min(green).min(blue) as f32;
-        let saturation = if max > 0.0 { (max - min) / max } else { 0.0 };
-        let score = saturation * (max / 255.0);
-        if score > best.0 {
-            best = (score, (red, green, blue));
-        }
-    }
-    format!("#{:02x}{:02x}{:02x}", best.1 .0, best.1 .1, best.1 .2)
-}
-
-fn save_cover(song_id: i64, tag: Option<&lofty::tag::Tag>) -> Option<(String, String)> {
-    let picture = tag?.pictures().first()?;
-    let decoded = image::load_from_memory(picture.data()).ok()?;
-    let thumb = decoded.resize_exact(320, 320, image::imageops::FilterType::Lanczos3);
-    let accent = dominant_hex(&thumb);
-    crate::paths::ensure_dirs().ok()?;
-    let path = crate::paths::cover_cache_dir().join(format!("{song_id}.jpg"));
-    thumb.save(&path).ok()?;
-    Some((path.to_string_lossy().to_string(), accent))
+fn save_cover(tag: Option<&lofty::tag::Tag>, audio: &Path) -> Option<(String, String)> {
+    let data = tag
+        .and_then(|tag| tag.pictures().first())
+        .map(|picture| picture.data().to_vec())
+        .or_else(|| crate::artwork::folder_picture(audio))?;
+    crate::artwork::save_cover_bytes(&data)
 }
 
 fn ensure_folder(db: &Database, root: &Path) -> Result<i64> {
@@ -143,7 +123,44 @@ fn u32_to_i64(value: Option<u32>) -> Option<i64> {
     value.map(|v| v as i64)
 }
 
-fn scan_file(db: &Database, path: &Path, folder_id: i64, file_size: u64) -> Result<bool> {
+/// Opens the file, detects the real container from its header and reads it.
+fn read_probe(
+    path: &Path,
+    options: ParseOptions,
+) -> std::result::Result<lofty::file::TaggedFile, String> {
+    let probe = Probe::open(path).map_err(|error| error.to_string())?;
+    let probe = probe.guess_file_type().map_err(|error| error.to_string())?;
+    probe
+        .options(options)
+        .read()
+        .map_err(|error| error.to_string())
+}
+
+/// Re-reads one file, for the "Reparse song" action after an external tag edit.
+pub fn rescan_file(db: &Database, path: &Path) -> Result<bool> {
+    let folder_id = match db.conn.query_row(
+        "SELECT folder_id FROM songs WHERE path = ?1",
+        [path.to_string_lossy().to_string()],
+        |row| row.get::<_, Option<i64>>(0),
+    ) {
+        Ok(Some(folder_id)) => folder_id,
+        _ => return Ok(false),
+    };
+    let file_size = std::fs::metadata(path)?.len();
+    scan_file(db, path, folder_id, file_size, true)
+}
+
+/// Bumped whenever parsing or tag extraction changes meaning, so an existing
+/// library is re-read instead of keeping rows from an older parser.
+const PARSE_VERSION: i64 = 3;
+
+fn scan_file(
+    db: &Database,
+    path: &Path,
+    folder_id: i64,
+    file_size: u64,
+    force: bool,
+) -> Result<bool> {
     let path_string = path.to_string_lossy().to_string();
     let modified = std::fs::metadata(path)?
         .modified()?
@@ -161,16 +178,27 @@ fn scan_file(db: &Database, path: &Path, folder_id: i64, file_size: u64) -> Resu
         .optional()?;
 
     if let Some((_, old_modified, old_size)) = existing {
-        if old_modified == modified && old_size == file_size as i64 {
+        if !force && old_modified == modified && old_size == file_size as i64 {
             return Ok(false);
         }
     }
 
-    let tagged = match Probe::open(path).and_then(|probe| probe.read()) {
+    // Some rips carry the wrong extension (an m4a named `.mp3`), so the format
+    // comes from the file header, not the name.
+    let options = ParseOptions::new().max_junk_bytes(256 * 1024);
+    let tagged = match read_probe(path, options) {
         Ok(file) => Some(file),
         Err(error) => {
             log::warn!("skipping tags for {}: {error}", path.display());
-            None
+            // A broken tag must not cost us the duration, so read the audio
+            // properties alone; the filename supplies artist and title.
+            read_probe(
+                path,
+                ParseOptions::new()
+                    .read_tags(false)
+                    .max_junk_bytes(256 * 1024),
+            )
+            .ok()
         }
     };
     let tag = tagged.as_ref().and_then(|file| file.primary_tag());
@@ -180,14 +208,18 @@ fn scan_file(db: &Database, path: &Path, folder_id: i64, file_size: u64) -> Resu
         .file_stem()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| path_string.clone());
+    // Lofty rejects a few damaged ID3 tags that ffmpeg still plays. Those files
+    // stay in the library, so recover what the filename usually carries.
+    let (file_artist, file_title) = split_filename(&fallback_title);
 
     let title = tag
         .and_then(|t| t.title())
         .map(|value| value.into_owned())
-        .unwrap_or(fallback_title);
+        .unwrap_or(file_title);
     let artist_raw = tag
         .and_then(|t| t.artist())
         .map(|value| value.into_owned())
+        .or(file_artist)
         .unwrap_or_else(|| "Unknown Artist".to_string());
     let artists = split_artists(&artist_raw);
     let album_title = tag
@@ -209,6 +241,8 @@ fn scan_file(db: &Database, path: &Path, folder_id: i64, file_size: u64) -> Resu
 
     let duration = properties
         .map(|props| props.duration().as_secs_f64())
+        .filter(|seconds| *seconds > 0.0)
+        .or_else(|| matroska_duration(path))
         .unwrap_or(0.0);
     let sample_rate = u32_to_i64(properties.and_then(|props| props.sample_rate()));
     let bit_rate = u32_to_i64(
@@ -271,7 +305,7 @@ fn scan_file(db: &Database, path: &Path, folder_id: i64, file_size: u64) -> Resu
         db.conn.last_insert_rowid()
     };
 
-    if let Some((cover, accent)) = save_cover(song_id, tag) {
+    if let Some((cover, accent)) = save_cover(tag, path) {
         db.conn.execute(
             "UPDATE songs SET cover_path = ?1, accent = ?2 WHERE id = ?3",
             params![cover, accent, song_id],
@@ -305,9 +339,112 @@ fn scan_file(db: &Database, path: &Path, folder_id: i64, file_size: u64) -> Resu
 
 use rusqlite::OptionalExtension;
 
+/// Lofty has no Matroska reader, and a few libraries do hold `.mka`/`.webm`
+/// audio, so the Segment Info duration is read straight from the EBML tree.
+fn matroska_duration(path: &Path) -> Option<f64> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    const SEGMENT: u32 = 0x1853_8067;
+    const INFO: u32 = 0x1549_a966;
+    const DURATION: u32 = 0x4489;
+
+    fn read_id(reader: &mut std::io::BufReader<std::fs::File>) -> Option<u32> {
+        let mut first = [0u8; 1];
+        reader.read_exact(&mut first).ok()?;
+        let length = first[0].leading_zeros() as usize + 1;
+        if length > 4 {
+            return None;
+        }
+        let mut id = first[0] as u32;
+        for _ in 1..length {
+            let mut byte = [0u8; 1];
+            reader.read_exact(&mut byte).ok()?;
+            id = (id << 8) | byte[0] as u32;
+        }
+        Some(id)
+    }
+
+    fn read_size(reader: &mut std::io::BufReader<std::fs::File>) -> Option<u64> {
+        let mut first = [0u8; 1];
+        reader.read_exact(&mut first).ok()?;
+        let length = first[0].leading_zeros() as usize + 1;
+        if length > 8 {
+            return None;
+        }
+        let mask = if length == 8 { 0 } else { 0xffu8 >> length };
+        let mut size = (first[0] & mask) as u64;
+        for _ in 1..length {
+            let mut byte = [0u8; 1];
+            reader.read_exact(&mut byte).ok()?;
+            size = (size << 8) | byte[0] as u64;
+        }
+        // All bits set means "unknown size", which a media segment may use.
+        (size != (1u64 << (7 * length)) - 1).then_some(size)
+    }
+
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = std::io::BufReader::new(file);
+
+    // Walk the top level until the Segment, then until the Info element.
+    for _ in 0..8 {
+        let id = read_id(&mut reader)?;
+        let size = read_size(&mut reader)?;
+        if id == SEGMENT {
+            break;
+        }
+        reader.seek(SeekFrom::Current(size as i64)).ok()?;
+    }
+
+    let segment_end = reader.stream_position().ok()? + 64 * 1024 * 1024;
+    loop {
+        let position = reader.stream_position().ok()?;
+        if position > segment_end {
+            return None;
+        }
+        let id = read_id(&mut reader)?;
+        let size = read_size(&mut reader)?;
+        if id == INFO {
+            let info_end = reader.stream_position().ok()? + size;
+            while reader.stream_position().ok()? < info_end {
+                let inner = read_id(&mut reader)?;
+                let inner_size = read_size(&mut reader)?;
+                if inner == DURATION {
+                    let mut raw = vec![0u8; inner_size as usize];
+                    reader.read_exact(&mut raw).ok()?;
+                    let seconds = match raw.len() {
+                        4 => f32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]) as f64,
+                        8 => f64::from_be_bytes([
+                            raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+                        ]),
+                        _ => return None,
+                    };
+                    // Matroska stores nanoseconds in a timecode scale that is
+                    // 1 ms by default; both forms cover the common files.
+                    return Some(if seconds > 10_000.0 {
+                        seconds / 1000.0
+                    } else {
+                        seconds
+                    });
+                }
+                reader.seek(SeekFrom::Current(inner_size as i64)).ok()?;
+            }
+            return None;
+        }
+        reader.seek(SeekFrom::Current(size as i64)).ok()?;
+    }
+}
+
 pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<ScanSummary> {
     let folder_id = ensure_folder(db, root)?;
     let mut summary = ScanSummary::default();
+    let mut seen: Vec<String> = Vec::new();
+
+    // A library written by an older parser must be read again, even though
+    // the files themselves did not change.
+    let version: i64 = db
+        .conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let stale = version < PARSE_VERSION;
 
     for entry in walkdir::WalkDir::new(root).follow_links(false) {
         let entry = entry?;
@@ -324,14 +461,147 @@ pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<Sc
             continue;
         }
         let file_size = entry.metadata()?.len();
-        if scan_file(db, path, folder_id, file_size)? {
+        seen.push(path.to_string_lossy().to_string());
+        if scan_file(db, path, folder_id, file_size, stale)? {
             summary.updated += 1;
         } else {
             summary.unchanged += 1;
         }
     }
 
+    // Deleted or renamed files keep their rows until a scan notices they are
+    // gone; otherwise they linger as playable-but-missing entries.
+    let known: Vec<String> = {
+        let mut statement = db
+            .conn
+            .prepare("SELECT path FROM songs WHERE folder_id = ?1")?;
+        let rows = statement.query_map(params![folder_id], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for path in known {
+        if !seen.contains(&path) {
+            db.conn
+                .execute("DELETE FROM songs WHERE path = ?1", params![path])?;
+            summary.removed += 1;
+        }
+    }
+
+    prune_orphans(db)?;
+    prune_covers(db)?;
+    if stale {
+        db.conn
+            .execute_batch(&format!("PRAGMA user_version = {PARSE_VERSION}"))?;
+    }
+
     Ok(summary)
+}
+
+/// Artists, albums and genres that lost their last song. Without this a
+/// re-parse leaves the old misspelled names in every picker.
+fn prune_orphans(db: &Database) -> Result<()> {
+    db.conn.execute(
+        "DELETE FROM albums_artists WHERE album_id NOT IN (SELECT album_id FROM album_songs)",
+        [],
+    )?;
+    db.conn.execute(
+        "DELETE FROM albums WHERE id NOT IN (SELECT album_id FROM album_songs)",
+        [],
+    )?;
+    db.conn.execute(
+        "DELETE FROM artists WHERE id NOT IN (SELECT artist_id FROM artists_songs)
+         AND id NOT IN (SELECT artist_id FROM albums_artists) AND is_favorite = 0",
+        [],
+    )?;
+    db.conn.execute(
+        "DELETE FROM genres WHERE id NOT IN (SELECT genre_id FROM genres_songs)",
+        [],
+    )?;
+    Ok(())
+}
+
+/// Cover files nothing points at any more, left behind by a re-parse or a
+/// removed song. Names are content hashes, so a shared cover is kept as long
+/// as one row still references it.
+fn prune_covers(db: &Database) -> Result<()> {
+    let mut keep: Vec<String> = Vec::new();
+    {
+        let mut statement = db.conn.prepare(
+            "SELECT cover_path FROM songs WHERE cover_path IS NOT NULL
+             UNION SELECT image_path FROM artists WHERE image_path IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        for path in rows {
+            if let Some(name) = Path::new(&path?).file_name() {
+                keep.push(name.to_string_lossy().to_string());
+            }
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(crate::paths::cover_cache_dir()) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let is_cover = name.starts_with("cover-")
+            || name
+                .trim_end_matches(".jpg")
+                .chars()
+                .all(|c| c.is_ascii_digit());
+        if is_cover && !keep.contains(&name) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
+/// Best-effort artist and title from a file name, for files whose tags cannot
+/// be read. Covers `25 - Artist - Title`, `Artist - Title`, `Artist   Title`
+/// and a trailing bitrate bracket.
+fn split_filename(stem: &str) -> (Option<String>, String) {
+    let mut name = stem.trim();
+
+    if name.ends_with(')') || name.ends_with(']') {
+        let open = name.rfind(['(', '[']).filter(|index| {
+            name[*index + 1..name.len() - 1]
+                .chars()
+                .all(|c| c.is_ascii_digit())
+        });
+        if let Some(index) = open {
+            name = name[..index].trim_end();
+        }
+    }
+
+    // `1_4 - Title - Artist` and `03 - Artist - Title` are both common and
+    // indistinguishable, so this stays a best effort: drop a leading track
+    // marker, then take the first field as the artist.
+    let mut parts: Vec<&str> = name.split(" - ").collect();
+    if parts.len() >= 2
+        && parts[0]
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+    {
+        parts.remove(0);
+    }
+
+    match parts.len() {
+        0 => (None, String::new()),
+        1 => split_on_wide_gap(parts[0]),
+        _ => (
+            Some(parts[0].trim().to_string()),
+            parts[1..].join(" - ").trim().to_string(),
+        ),
+    }
+}
+
+/// `Artist   Title` uses a wide gap as the separator in some libraries.
+fn split_on_wide_gap(name: &str) -> (Option<String>, String) {
+    if let Some(index) = name.find("  ") {
+        let artist = name[..index].trim();
+        let title = name[index..].trim();
+        if !artist.is_empty() && !title.is_empty() {
+            return (Some(artist.to_string()), title.to_string());
+        }
+    }
+    (None, name.trim().to_string())
 }
 
 #[cfg(test)]
@@ -356,6 +626,29 @@ mod tests {
         assert_eq!(normalize_album_title("Album (CD1)"), "Album");
         assert_eq!(normalize_album_title("Album [Disc 2]"), "Album");
         assert_eq!(normalize_album_title("CD1"), "CD1");
+    }
+
+    #[test]
+    fn filenames_split_into_artist_and_title() {
+        assert_eq!(
+            split_filename("03 - Hoshimachi Suisei - Michizure"),
+            (
+                Some("Hoshimachi Suisei".to_string()),
+                "Michizure".to_string()
+            )
+        );
+        assert_eq!(
+            split_filename("1_4 - Crime And Punishment - Ado (320)"),
+            (Some("Crime And Punishment".to_string()), "Ado".to_string())
+        );
+        assert_eq!(
+            split_filename("Usseewa   Ado"),
+            (Some("Usseewa".to_string()), "Ado".to_string())
+        );
+        assert_eq!(
+            split_filename("e337e3bb641f"),
+            (None, "e337e3bb641f".to_string())
+        );
     }
 
     #[test]

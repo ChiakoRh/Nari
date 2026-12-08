@@ -41,6 +41,79 @@ impl Default for EqualizerSettings {
     }
 }
 
+impl EqualizerSettings {
+    /// Preset names, in the order the settings dropdown shows them.
+    pub const PRESETS: &'static [&'static str] = &[
+        "flat",
+        "acoustic",
+        "bass booster",
+        "bass reducer",
+        "classical",
+        "club",
+        "dance",
+        "deep",
+        "electronic",
+        "hip-hop",
+        "jazz",
+        "latin",
+        "live",
+        "loudness",
+        "lounge",
+        "metal",
+        "piano",
+        "pop",
+        "reggae",
+        "rnb",
+        "rock",
+        "ska",
+        "small speakers",
+        "soft",
+        "soft rock",
+        "spoken word",
+        "techno",
+        "treble booster",
+        "treble reducer",
+        "vocal",
+    ];
+
+    /// Band gains in dB, 32 Hz to 16 kHz. The curves are Nora's presets, which
+    /// in turn are the usual Winamp set; unknown names fall back to flat.
+    pub fn preset(name: &str) -> [f32; 10] {
+        match name {
+            "acoustic" => [4.8, 4.5, 3.5, 0.4, 1.8, 1.6, 3.3, 3.8, 3.3, 1.3],
+            "bass booster" => [5.0, 4.0, 3.0, 2.1, 1.1, -0.4, -0.4, -0.4, -0.4, -0.4],
+            "bass reducer" => [-6.2, -4.5, -3.8, -3.0, -1.6, -0.4, -0.4, -0.4, -0.4, -0.4],
+            "classical" => [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.5, -3.7, -5.3],
+            "club" => [0.1, 0.1, 2.3, 3.5, 3.5, 3.5, 2.6, 0.1, 0.1, 0.2],
+            "dance" => [6.8, 5.3, 4.0, 2.0, 0.0, 0.0, 0.0, -3.1, -3.1, 0.0],
+            "deep" => [4.5, 3.0, 1.3, 0.4, 2.3, 1.8, 1.1, -2.8, -4.0, -5.0],
+            "electronic" => [4.0, 3.5, 0.9, -0.6, -2.6, 1.8, 0.4, 0.9, 3.5, 4.3],
+            "hip-hop" => [4.5, 3.8, 0.9, 2.3, -1.3, -1.3, 1.1, -1.3, 1.8, 2.3],
+            "jazz" => [3.8, 2.3, 0.9, 1.8, -1.8, -1.8, -0.6, 1.1, 2.6, 3.5],
+            "latin" => [4.0, 2.3, -0.6, -0.6, -1.8, -1.8, -1.8, -0.4, 2.6, 4.0],
+            "live" => [-4.6, -2.9, -0.4, 1.8, 3.1, 3.7, 3.7, 2.6, 1.3, 0.4],
+            "loudness" => [5.2, 3.5, -0.6, -0.6, -2.6, -0.4, -1.6, -5.5, 4.5, 0.4],
+            "lounge" => [-3.5, -1.8, -1.1, 0.9, 3.5, 1.8, -0.4, -1.8, 1.8, 0.4],
+            "metal" => [-0.3, 2.9, 2.7, -0.7, -2.7, -3.1, 0.0, 3.1, 5.7, 2.9],
+            "piano" => [2.6, 1.6, -0.6, 2.1, 2.6, 0.6, 3.3, 4.0, 2.3, 3.0],
+            "pop" => [-2.4, -0.9, 1.8, 3.5, 4.6, 3.3, 1.5, 0.0, -0.9, -1.1],
+            "reggae" => [0.0, 0.0, 0.0, -1.3, -3.7, -0.7, 2.0, 3.3, 1.8, 0.0],
+            "rnb" => [2.1, 6.2, 5.5, 1.1, -2.8, -1.8, 2.1, 2.6, 2.3, 3.5],
+            "rock" => [5.9, 4.8, 1.5, -1.8, -4.6, -1.1, 2.6, 5.5, 6.6, 7.0],
+            "ska" => [-1.8, -3.0, -2.8, -0.4, 2.6, 3.5, 5.5, 6.0, 6.5, 6.0],
+            "small speakers" => [4.8, 3.5, 3.0, 1.8, 0.4, -0.6, -1.6, -3.0, -4.0, -4.5],
+            "soft" => [3.0, 0.9, -0.9, -1.8, -1.1, 2.8, 5.2, 6.0, 6.5, 7.2],
+            "soft rock" => [2.6, 2.6, 1.3, -0.4, -2.8, -3.5, -2.6, -0.4, 1.8, 2.6],
+            "spoken word" => [-4.3, -1.1, -0.4, 0.1, 3.0, 4.3, 4.8, 3.8, 1.8, -0.6],
+            "techno" => [4.8, 3.5, 0.1, -3.5, -3.0, 0.1, 4.8, 6.0, 6.0, 5.7],
+            "treble booster" => [-0.4, -0.4, -0.4, -0.4, -0.4, 0.6, 2.1, 3.3, 3.8, 5.2],
+            "treble reducer" => [-0.4, -0.4, -0.4, -0.4, -0.4, -1.6, -3.0, -4.0, -4.8, -5.5],
+            "vocal" => [-2.1, -3.3, -3.3, 0.9, 3.3, 3.3, 2.6, 1.0, -0.3, -2.1],
+            _ => [0.0; 10],
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -64,6 +137,8 @@ pub struct Settings {
     pub volume: f64,
     pub muted: bool,
     pub playback_rate: f64,
+    pub replaygain: String,
+    pub gapless: bool,
     pub repeat: RepeatMode,
     pub shuffle: bool,
     pub default_page: String,
@@ -86,6 +161,9 @@ pub struct Settings {
     pub lastfm_scrobble: bool,
     pub lastfm_favorites: bool,
     pub lastfm_now_playing: bool,
+    /// `api key\napi secret\nsession key`, the three values Last.fm's login
+    /// hands out. Empty until the user signs in.
+    pub lastfm_key: Option<String>,
     pub discord_rpc: bool,
     pub verbose_logs: bool,
     pub manual_proxy: Option<String>,
@@ -151,6 +229,8 @@ impl Default for Settings {
             volume: 50.0,
             muted: false,
             playback_rate: 1.0,
+            replaygain: "off".to_string(),
+            gapless: true,
             repeat: RepeatMode::Off,
             shuffle: false,
             default_page: "Home".to_string(),
@@ -182,6 +262,7 @@ impl Default for Settings {
             lastfm_scrobble: false,
             lastfm_favorites: false,
             lastfm_now_playing: false,
+            lastfm_key: None,
             discord_rpc: false,
             verbose_logs: false,
             manual_proxy: None,

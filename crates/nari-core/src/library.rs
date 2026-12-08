@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Cross-type search, counts for the About page and the storage report.
+
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+
+use crate::{queries, Database, Result};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LibraryStats {
+    pub songs: i64,
+    pub artists: i64,
+    pub albums: i64,
+    pub genres: i64,
+    pub playlists: i64,
+    pub folders: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SearchResults {
+    pub songs: Vec<nari_ipc::Song>,
+    pub albums: Vec<nari_ipc::Album>,
+    pub artists: Vec<nari_ipc::Artist>,
+    pub playlists: Vec<nari_ipc::Playlist>,
+    pub genres: Vec<nari_ipc::Genre>,
+}
+
+impl SearchResults {
+    pub fn is_empty(&self) -> bool {
+        self.songs.is_empty()
+            && self.albums.is_empty()
+            && self.artists.is_empty()
+            && self.playlists.is_empty()
+            && self.genres.is_empty()
+    }
+}
+
+fn count(db: &Database, table: &str) -> Result<i64> {
+    Ok(db
+        .conn
+        .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })?)
+}
+
+pub fn stats(db: &Database) -> Result<LibraryStats> {
+    Ok(LibraryStats {
+        songs: count(db, "songs")?,
+        artists: count(db, "artists")?,
+        albums: count(db, "albums")?,
+        genres: count(db, "genres")?,
+        playlists: count(db, "playlists")?,
+        folders: count(db, "music_folders")?,
+    })
+}
+
+/// The search page shows every type at once, so each list is filtered with the
+/// same lowercased pattern and capped; a search is not a library dump.
+pub fn search(db: &Database, query: &str, limit: i64) -> Result<SearchResults> {
+    let pattern = format!("%{}%", query.trim().to_lowercase());
+    if query.trim().is_empty() {
+        return Ok(SearchResults::default());
+    }
+
+    Ok(SearchResults {
+        songs: queries::search_songs(db, query)?
+            .into_iter()
+            .take(limit as usize)
+            .collect(),
+        albums: queries::all_albums(db)?
+            .into_iter()
+            .filter(|album| {
+                album
+                    .title
+                    .to_lowercase()
+                    .contains(&pattern[1..pattern.len() - 1])
+            })
+            .take(limit as usize)
+            .collect(),
+        artists: queries::all_artists(db)?
+            .into_iter()
+            .filter(|artist| {
+                artist
+                    .name
+                    .to_lowercase()
+                    .contains(&pattern[1..pattern.len() - 1])
+            })
+            .take(limit as usize)
+            .collect(),
+        playlists: queries::all_playlists(db)?
+            .into_iter()
+            .filter(|playlist| {
+                playlist
+                    .name
+                    .to_lowercase()
+                    .contains(&pattern[1..pattern.len() - 1])
+            })
+            .take(limit as usize)
+            .collect(),
+        genres: queries::all_genres(db)?
+            .into_iter()
+            .filter(|genre| {
+                genre
+                    .name
+                    .to_lowercase()
+                    .contains(&pattern[1..pattern.len() - 1])
+            })
+            .take(limit as usize)
+            .collect(),
+    })
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StorageMetrics {
+    pub database_bytes: u64,
+    pub cover_bytes: u64,
+    pub log_bytes: u64,
+    pub file_bytes: u64,
+}
+
+fn dir_bytes(path: std::path::PathBuf) -> u64 {
+    let mut total = 0;
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                total += meta.len();
+            }
+        }
+    }
+    total
+}
+
+pub fn storage_metrics(db: &Database) -> Result<StorageMetrics> {
+    let file_bytes: i64 =
+        db.conn
+            .query_row("SELECT COALESCE(sum(file_size), 0) FROM songs", [], |row| {
+                row.get(0)
+            })?;
+
+    let database_bytes = std::fs::metadata(crate::paths::database_path())
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+
+    Ok(StorageMetrics {
+        database_bytes,
+        cover_bytes: dir_bytes(crate::paths::cover_cache_dir()),
+        log_bytes: dir_bytes(crate::paths::logs_dir()),
+        file_bytes: file_bytes.max(0) as u64,
+    })
+}
+
+pub fn set_song_blacklisted(db: &Database, song_id: i64, value: bool) -> Result<()> {
+    db.conn.execute(
+        "UPDATE songs SET is_blacklisted = ?1, is_blacklisted_updated_at = ?2, updated_at = ?2
+         WHERE id = ?3",
+        params![i64::from(value), crate::db::now_secs(), song_id],
+    )?;
+    Ok(())
+}
+
+pub fn set_folder_blacklisted(db: &Database, folder_id: i64, value: bool) -> Result<()> {
+    db.conn.execute(
+        "UPDATE music_folders SET is_blacklisted = ?1, is_blacklisted_updated_at = ?2,
+         updated_at = ?2 WHERE id = ?3",
+        params![i64::from(value), crate::db::now_secs(), folder_id],
+    )?;
+    Ok(())
+}
+
+/// Songs that look like the same track: same lowercased title and at least one
+/// matching artist. Each group is one duplicate set.
+pub fn duplicate_groups(db: &Database) -> Result<Vec<Vec<nari_ipc::Song>>> {
+    let songs = queries::all_songs(db)?;
+    let mut groups: Vec<Vec<nari_ipc::Song>> = Vec::new();
+
+    for song in &songs {
+        let title = song.title.to_lowercase();
+        let artists: Vec<String> = song.artists.iter().map(|a| a.to_lowercase()).collect();
+
+        let target = groups.iter_mut().find(|group| {
+            let first = &group[0];
+            first.title.to_lowercase() == title
+                && first
+                    .artists
+                    .iter()
+                    .any(|artist| artists.contains(&artist.to_lowercase()))
+        });
+
+        match target {
+            Some(group) => group.push(song.clone()),
+            None => groups.push(vec![song.clone()]),
+        }
+    }
+
+    Ok(groups.into_iter().filter(|group| group.len() > 1).collect())
+}
+
+/// Playlists whose name collides with an existing one, for the rename prompt.
+pub fn playlist_name_taken(db: &Database, name: &str, except_id: Option<i64>) -> Result<bool> {
+    let count: i64 = db.conn.query_row(
+        "SELECT count(*) FROM playlists WHERE name_ci = ?1 AND id IS NOT ?2",
+        params![name.to_lowercase(), except_id],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stats_count_every_table() {
+        let dir = std::env::temp_dir().join(format!("nari-library-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::open_at(&dir.join("test.db")).unwrap();
+        let stats = stats(&db).unwrap();
+        assert_eq!(stats.songs, 0);
+        assert_eq!(stats.folders, 0);
+    }
+
+    #[test]
+    fn empty_query_returns_nothing() {
+        let dir = std::env::temp_dir().join(format!("nari-library-q-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::open_at(&dir.join("test.db")).unwrap();
+        assert!(search(&db, "  ", 10).unwrap().is_empty());
+    }
+}

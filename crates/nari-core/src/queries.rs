@@ -3,7 +3,7 @@
 use rusqlite::params;
 
 use crate::{Database, Result};
-use nari_ipc::{Album, Artist, Playlist, Song};
+use nari_ipc::{Album, Artist, Folder, Genre, Playlist, Song};
 
 fn split_concat(value: String) -> Vec<String> {
     value
@@ -61,9 +61,30 @@ fn map_song(row: &rusqlite::Row<'_>) -> rusqlite::Result<Song> {
 }
 
 pub fn all_songs(db: &Database) -> Result<Vec<Song>> {
-    let sql = format!("{SONG_SELECT} ORDER BY s.title_ci, s.id");
+    let sql = format!("{SONG_SELECT} WHERE s.is_blacklisted = 0 ORDER BY s.title_ci, s.id");
     let mut statement = db.conn.prepare(&sql)?;
     let rows = statement.query_map([], map_song)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn blacklisted_songs(db: &Database) -> Result<Vec<Song>> {
+    let sql = format!("{SONG_SELECT} WHERE s.is_blacklisted = 1 ORDER BY s.title_ci, s.id");
+    let mut statement = db.conn.prepare(&sql)?;
+    let rows = statement.query_map([], map_song)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Play counts grouped per month, for the listening activity graph on the song
+/// page. Returned as `(year, month, plays)`.
+pub fn monthly_plays(db: &Database, song_id: i64) -> Result<Vec<(i64, i64, i64)>> {
+    let mut statement = db.conn.prepare(
+        "SELECT CAST(strftime('%Y', created_at, 'unixepoch', 'localtime') AS INTEGER),
+                CAST(strftime('%m', created_at, 'unixepoch', 'localtime') AS INTEGER),
+                count(*)
+         FROM play_history WHERE song_id = ?1
+         GROUP BY 1, 2 ORDER BY 1, 2",
+    )?;
+    let rows = statement.query_map([song_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -82,24 +103,43 @@ pub fn search_songs(db: &Database, query: &str) -> Result<Vec<Song>> {
 
 pub fn all_artists(db: &Database) -> Result<Vec<Artist>> {
     let mut statement = db.conn.prepare(
-        "SELECT a.id, a.name, a.is_favorite FROM artists a \
-         ORDER BY a.name_ci",
+        "SELECT a.id, a.name, a.is_favorite, a.image_path,
+                (SELECT count(*) FROM artists_songs sa WHERE sa.artist_id = a.id),
+                (SELECT count(DISTINCT ab.album_id) FROM albums_artists ab
+                 WHERE ab.artist_id = a.id)
+         FROM artists a ORDER BY a.name_ci",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(Artist {
             id: row.get(0)?,
             name: row.get(1)?,
             is_favorite: row.get::<_, i64>(2)? != 0,
+            image_path: row.get(3)?,
+            song_count: row.get(4)?,
+            album_count: row.get(5)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+pub fn artist_songs(db: &Database, artist_id: i64) -> Result<Vec<Song>> {
+    let sql = format!(
+        "{SONG_SELECT} WHERE EXISTS (SELECT 1 FROM artists_songs sa \
+         WHERE sa.song_id = s.id AND sa.artist_id = ?1) ORDER BY s.title_ci, s.id"
+    );
+    let mut statement = db.conn.prepare(&sql)?;
+    let rows = statement.query_map(params![artist_id], map_song)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 pub fn all_albums(db: &Database) -> Result<Vec<Album>> {
     let mut statement = db.conn.prepare(
-        "SELECT al.id, al.title, al.year, \
-         COALESCE((SELECT GROUP_CONCAT(a.name, '|') FROM albums_artists aa \
-                   JOIN artists a ON a.id = aa.artist_id WHERE aa.album_id = al.id), '') \
+        "SELECT al.id, al.title, al.year,
+         COALESCE((SELECT GROUP_CONCAT(a.name, '|') FROM albums_artists aa
+                   JOIN artists a ON a.id = aa.artist_id WHERE aa.album_id = al.id), ''),
+         (SELECT s.cover_path FROM album_songs sl JOIN songs s ON s.id = sl.song_id
+          WHERE sl.album_id = al.id AND s.cover_path IS NOT NULL LIMIT 1),
+         (SELECT count(*) FROM album_songs sl WHERE sl.album_id = al.id)
          FROM albums al ORDER BY al.title_ci",
     )?;
     let rows = statement.query_map([], |row| {
@@ -109,6 +149,59 @@ pub fn all_albums(db: &Database) -> Result<Vec<Album>> {
             title: row.get(1)?,
             year: row.get(2)?,
             artist_names: split_concat(names),
+            cover_path: row.get(4)?,
+            song_count: row.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn album_songs(db: &Database, album_id: i64) -> Result<Vec<Song>> {
+    let sql = format!(
+        "{SONG_SELECT} WHERE EXISTS (SELECT 1 FROM album_songs sl \
+         WHERE sl.song_id = s.id AND sl.album_id = ?1) \
+         ORDER BY s.disk_number, s.track_number, s.title_ci"
+    );
+    let mut statement = db.conn.prepare(&sql)?;
+    let rows = statement.query_map(params![album_id], map_song)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn all_genres(db: &Database) -> Result<Vec<Genre>> {
+    let mut statement = db.conn.prepare(
+        "SELECT g.id, g.name, (SELECT count(*) FROM genres_songs gs WHERE gs.genre_id = g.id)
+         FROM genres g ORDER BY g.name_ci",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(Genre {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            song_count: row.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn genre_songs(db: &Database, genre_id: i64) -> Result<Vec<Song>> {
+    let sql = format!(
+        "{SONG_SELECT} WHERE EXISTS (SELECT 1 FROM genres_songs gs \
+         WHERE gs.song_id = s.id AND gs.genre_id = ?1) ORDER BY s.title_ci, s.id"
+    );
+    let mut statement = db.conn.prepare(&sql)?;
+    let rows = statement.query_map(params![genre_id], map_song)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn all_folders(db: &Database) -> Result<Vec<Folder>> {
+    let mut statement = db.conn.prepare(
+        "SELECT f.id, f.path, (SELECT count(*) FROM songs s WHERE s.folder_id = f.id)
+         FROM music_folders f ORDER BY f.path_ci",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(Folder {
+            id: row.get(0)?,
+            path: row.get(1)?,
+            song_count: row.get(2)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -116,15 +209,139 @@ pub fn all_albums(db: &Database) -> Result<Vec<Album>> {
 
 pub fn all_playlists(db: &Database) -> Result<Vec<Playlist>> {
     let mut statement = db.conn.prepare(
-        "SELECT p.id, p.name, (SELECT count(*) FROM playlists_songs ps \
-         WHERE ps.playlist_id = p.id) FROM playlists p ORDER BY p.name_ci",
+        "SELECT p.id, p.name,
+         (SELECT count(*) FROM playlists_songs ps WHERE ps.playlist_id = p.id),
+         (SELECT s.cover_path FROM playlists_songs ps JOIN songs s ON s.id = ps.song_id
+          WHERE ps.playlist_id = p.id AND s.cover_path IS NOT NULL
+          ORDER BY ps.position LIMIT 1)
+         FROM playlists p ORDER BY p.name_ci",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(Playlist {
             id: row.get(0)?,
             name: row.get(1)?,
             song_count: row.get(2)?,
+            cover_path: row.get(3)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn playlist_songs(db: &Database, playlist_id: i64) -> Result<Vec<Song>> {
+    // Playlist order is explicit, so the position column decides the sequence.
+    let sql = format!(
+        "{SONG_SELECT} WHERE s.id IN (SELECT ps.song_id FROM playlists_songs ps \
+         WHERE ps.playlist_id = ?1) \
+         ORDER BY (SELECT ps.position FROM playlists_songs ps \
+                   WHERE ps.playlist_id = ?1 AND ps.song_id = s.id)"
+    );
+    let mut statement = db.conn.prepare(&sql)?;
+    let rows = statement.query_map(params![playlist_id], map_song)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn create_playlist(db: &Database, name: &str) -> Result<i64> {
+    let now = crate::db::now_secs();
+    db.conn.execute(
+        "INSERT INTO playlists (name, name_ci, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+        params![name, name.to_lowercase(), now],
+    )?;
+    Ok(db.conn.last_insert_rowid())
+}
+
+pub fn rename_playlist(db: &Database, id: i64, name: &str) -> Result<()> {
+    db.conn.execute(
+        "UPDATE playlists SET name = ?1, name_ci = ?2, updated_at = ?3 WHERE id = ?4",
+        params![name, name.to_lowercase(), crate::db::now_secs(), id],
+    )?;
+    Ok(())
+}
+
+pub fn delete_playlist(db: &Database, id: i64) -> Result<()> {
+    db.conn
+        .execute("DELETE FROM playlists WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+pub fn add_to_playlist(db: &Database, playlist_id: i64, song_id: i64) -> Result<()> {
+    // Append at the end; a re-add moves nothing and duplicates nothing.
+    db.conn.execute(
+        "INSERT INTO playlists_songs (playlist_id, song_id, position, created_at)
+         VALUES (?1, ?2,
+                 COALESCE((SELECT max(position) + 1 FROM playlists_songs
+                           WHERE playlist_id = ?1), 0),
+                 ?3)
+         ON CONFLICT(playlist_id, song_id) DO NOTHING",
+        params![playlist_id, song_id, crate::db::now_secs()],
+    )?;
+    Ok(())
+}
+
+pub fn remove_from_playlist(db: &Database, playlist_id: i64, song_id: i64) -> Result<()> {
+    db.conn.execute(
+        "DELETE FROM playlists_songs WHERE playlist_id = ?1 AND song_id = ?2",
+        params![playlist_id, song_id],
+    )?;
+    Ok(())
+}
+
+pub fn set_favorite(db: &Database, song_id: i64, value: bool) -> Result<()> {
+    db.conn.execute(
+        "UPDATE songs SET is_favorite = ?1, is_favorite_updated_at = ?2, updated_at = ?2
+         WHERE id = ?3",
+        params![i64::from(value), crate::db::now_secs(), song_id],
+    )?;
+    Ok(())
+}
+
+pub fn favorite_songs(db: &Database) -> Result<Vec<Song>> {
+    let sql = format!("{SONG_SELECT} WHERE s.is_favorite = 1 ORDER BY s.title_ci, s.id");
+    let mut statement = db.conn.prepare(&sql)?;
+    let rows = statement.query_map([], map_song)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn record_play(db: &Database, song_id: i64) -> Result<()> {
+    let now = crate::db::now_secs();
+    db.conn.execute(
+        "INSERT INTO play_history (song_id, created_at) VALUES (?1, ?2)",
+        params![song_id, now],
+    )?;
+    db.conn.execute(
+        "UPDATE songs SET updated_at = ?1 WHERE id = ?2",
+        params![now, song_id],
+    )?;
+    Ok(())
+}
+
+pub fn recently_played(db: &Database, limit: i64) -> Result<Vec<Song>> {
+    let sql = format!(
+        "{SONG_SELECT} WHERE s.id IN (SELECT song_id FROM play_history) \
+         ORDER BY (SELECT max(h.created_at) FROM play_history h WHERE h.song_id = s.id) DESC \
+         LIMIT ?1"
+    );
+    let mut statement = db.conn.prepare(&sql)?;
+    let rows = statement.query_map(params![limit], map_song)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn most_played(db: &Database, limit: i64) -> Result<Vec<Song>> {
+    let sql = format!(
+        "{SONG_SELECT} WHERE s.id IN (SELECT song_id FROM play_history) \
+         ORDER BY (SELECT count(*) FROM play_history h WHERE h.song_id = s.id) DESC \
+         LIMIT ?1"
+    );
+    let mut statement = db.conn.prepare(&sql)?;
+    let rows = statement.query_map(params![limit], map_song)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn song_by_id(db: &Database, song_id: i64) -> Result<Option<Song>> {
+    let sql = format!("{SONG_SELECT} WHERE s.id = ?1");
+    let mut statement = db.conn.prepare(&sql)?;
+    let rows = statement.query_map(params![song_id], map_song)?;
+    Ok(rows
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .next())
 }

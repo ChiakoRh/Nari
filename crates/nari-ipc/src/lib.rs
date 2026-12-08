@@ -30,6 +30,9 @@ pub struct Artist {
     pub id: i64,
     pub name: String,
     pub is_favorite: bool,
+    pub image_path: Option<String>,
+    pub song_count: i64,
+    pub album_count: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -38,6 +41,22 @@ pub struct Album {
     pub title: String,
     pub year: Option<i64>,
     pub artist_names: Vec<String>,
+    pub cover_path: Option<String>,
+    pub song_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Genre {
+    pub id: i64,
+    pub name: String,
+    pub song_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: i64,
+    pub path: String,
+    pub song_count: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,6 +64,7 @@ pub struct Playlist {
     pub id: i64,
     pub name: String,
     pub song_count: i64,
+    pub cover_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,0 +1,782 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Everything the interface draws from, in one place.
+//!
+//! CUI is immediate mode, so the page functions cannot own data: they read and
+//! write this struct every frame. Navigation keeps a real history stack so the
+//! back and forward buttons behave like a browser's.
+
+use std::collections::HashMap;
+
+use nari_core::{
+    ipc::{Album, Artist, Folder, Genre, PlaybackStatus, PlayerState, Playlist, Song},
+    lyrics::Lyrics,
+    player::Player,
+    queries,
+    queue::Queue,
+    settings::Settings,
+    Database,
+};
+use ryuko::{Font, GridState, Texture};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Home,
+    Search,
+    Songs,
+    Albums,
+    Artists,
+    Genres,
+    Folders,
+    Playlists,
+    Favorites,
+    History,
+    Queue,
+    Lyrics,
+    Settings,
+    Fullscreen,
+    SongInfo(i64),
+    SongEdit(i64),
+    AlbumInfo(i64),
+    ArtistInfo(i64),
+    GenreInfo(i64),
+    FolderInfo(i64),
+    PlaylistInfo(i64),
+}
+
+impl Page {
+    /// Sidebar entries. Detail pages are not listed; they are reached from a
+    /// card or a row.
+    pub const NAV: [(Self, &'static str, &'static str); 9] = [
+        (Self::Home, "Home", ryuko::icons::HOUSE),
+        (Self::Search, "Search", ryuko::icons::SEARCH),
+        (Self::Songs, "Songs", ryuko::icons::MUSIC),
+        (Self::Playlists, "Playlists", ryuko::icons::LIST),
+        (Self::Folders, "Folders", ryuko::icons::FOLDER),
+        (Self::Artists, "Artists", ryuko::icons::USERS),
+        (Self::Albums, "Albums", ryuko::icons::GRID_3X3),
+        (Self::Genres, "Genres", ryuko::icons::TAG),
+        (Self::Settings, "Settings", ryuko::icons::SETTINGS),
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Home => "Home",
+            Self::Search => "Search",
+            Self::Songs => "Songs",
+            Self::Albums => "Albums",
+            Self::Artists => "Artists",
+            Self::Genres => "Genres",
+            Self::Folders => "Folders",
+            Self::Playlists => "Playlists",
+            Self::Favorites => "Favorites",
+            Self::History => "History",
+            Self::Queue => "Queue",
+            Self::Lyrics => "Lyrics",
+            Self::Settings => "Settings",
+            Self::Fullscreen => "Now playing",
+            Self::SongInfo(_) => "Song",
+            Self::SongEdit(_) => "Edit tags",
+            Self::AlbumInfo(_) => "Album",
+            Self::ArtistInfo(_) => "Artist",
+            Self::GenreInfo(_) => "Genre",
+            Self::FolderInfo(_) => "Folder",
+            Self::PlaylistInfo(_) => "Playlist",
+        }
+    }
+
+    /// Sidebar highlight: a detail page keeps its parent entry lit.
+    pub fn section(self) -> Self {
+        match self {
+            Self::SongInfo(_) => Self::Songs,
+            Self::SongEdit(_) => Self::Songs,
+            Self::AlbumInfo(_) => Self::Albums,
+            Self::ArtistInfo(_) => Self::Artists,
+            Self::GenreInfo(_) => Self::Genres,
+            Self::FolderInfo(_) => Self::Folders,
+            Self::PlaylistInfo(_) => Self::Playlists,
+            Self::Favorites | Self::History => Self::Playlists,
+            Self::Queue | Self::Lyrics | Self::Fullscreen => Self::Home,
+            other => other,
+        }
+    }
+}
+
+/// A sort key plus direction, per library page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sort {
+    pub field: SortField,
+    pub descending: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortField {
+    #[default]
+    Title,
+    Artist,
+    Album,
+    Year,
+    Track,
+    Duration,
+    DateAdded,
+    SongCount,
+    MostPlayed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Filter {
+    All,
+    Favorites,
+    NonFavorites,
+    Blacklisted,
+}
+
+impl Filter {
+    pub fn accepts(&self, song: &Song) -> bool {
+        match self {
+            Self::All => !song.is_blacklisted,
+            Self::Favorites => song.is_favorite && !song.is_blacklisted,
+            Self::NonFavorites => !song.is_favorite && !song.is_blacklisted,
+            Self::Blacklisted => song.is_blacklisted,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Toast {
+    pub text: String,
+    pub frame: u64,
+}
+
+/// Text fields for the tag editor, seeded from the song when the page opens.
+pub struct TagForm {
+    pub song_id: i64,
+    pub title: ryuko::TextBuffer,
+    pub artists: ryuko::TextBuffer,
+    pub album: ryuko::TextBuffer,
+    pub album_artists: ryuko::TextBuffer,
+    pub year: ryuko::TextBuffer,
+    pub track: ryuko::TextBuffer,
+    pub disk: ryuko::TextBuffer,
+    pub genres: ryuko::TextBuffer,
+}
+
+fn join_list(values: &[String]) -> String {
+    values.join("; ")
+}
+
+fn split_list(value: &str) -> Vec<String> {
+    value
+        .split(';')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn number(value: Option<i64>) -> String {
+    value.map(|value| value.to_string()).unwrap_or_default()
+}
+
+impl TagForm {
+    pub fn from_song(song: &Song) -> Self {
+        Self {
+            song_id: song.id,
+            title: ryuko::TextBuffer::new(&song.title),
+            artists: ryuko::TextBuffer::new(&join_list(&song.artists)),
+            album: ryuko::TextBuffer::new(song.album.as_deref().unwrap_or("")),
+            album_artists: ryuko::TextBuffer::new(&join_list(&song.album_artists)),
+            year: ryuko::TextBuffer::new(&number(song.year)),
+            track: ryuko::TextBuffer::new(&number(song.track_number)),
+            disk: ryuko::TextBuffer::new(&number(song.disk_number)),
+            genres: ryuko::TextBuffer::new(&join_list(&song.genres)),
+        }
+    }
+
+    /// Only fields the user actually typed something into reach the writer, so
+    /// an empty field clears the tag rather than being silently skipped.
+    pub fn to_edit(&self) -> nari_core::tags::TagEdit {
+        nari_core::tags::TagEdit {
+            title: Some(self.title.as_str().trim().to_string()),
+            artists: Some(split_list(self.artists.as_str())),
+            album: Some(self.album.as_str().trim().to_string()),
+            album_artists: Some(split_list(self.album_artists.as_str())),
+            year: self.year.as_str().trim().parse().ok(),
+            track_number: self.track.as_str().trim().parse().ok(),
+            disk_number: self.disk.as_str().trim().parse().ok(),
+            genres: Some(split_list(self.genres.as_str())),
+        }
+    }
+}
+
+/// The whole library in memory. The song list is already needed for playback,
+/// and the other lists are small next to it.
+#[derive(Default)]
+pub struct Library {
+    pub songs: Vec<Song>,
+    pub artists: Vec<Artist>,
+    pub albums: Vec<Album>,
+    pub genres: Vec<Genre>,
+    pub folders: Vec<Folder>,
+    pub playlists: Vec<Playlist>,
+    pub recent: Vec<Song>,
+    pub most_played: Vec<Song>,
+    pub loaded: bool,
+}
+
+impl Library {
+    pub fn song(&self, id: i64) -> Option<&Song> {
+        self.songs.iter().find(|song| song.id == id)
+    }
+
+    pub fn artist(&self, id: i64) -> Option<&Artist> {
+        self.artists.iter().find(|artist| artist.id == id)
+    }
+
+    pub fn album(&self, id: i64) -> Option<&Album> {
+        self.albums.iter().find(|album| album.id == id)
+    }
+
+    pub fn genre(&self, id: i64) -> Option<&Genre> {
+        self.genres.iter().find(|genre| genre.id == id)
+    }
+
+    pub fn playlist(&self, id: i64) -> Option<&Playlist> {
+        self.playlists.iter().find(|playlist| playlist.id == id)
+    }
+
+    pub fn folder(&self, id: i64) -> Option<&Folder> {
+        self.folders.iter().find(|folder| folder.id == id)
+    }
+
+    /// Cover for a song, falling back to the first song of its album so a
+    /// single missing embedded picture does not leave a hole.
+    pub fn cover_path<'a>(&'a self, song: &'a Song) -> Option<&'a str> {
+        song.cover_path.as_deref().or_else(|| {
+            let album = song.album.as_deref()?;
+            self.songs
+                .iter()
+                .find(|other| other.album.as_deref() == Some(album) && other.cover_path.is_some())
+                .and_then(|other| other.cover_path.as_deref())
+        })
+    }
+}
+
+pub struct State {
+    pub page: Page,
+    pub back: Vec<Page>,
+    pub forward: Vec<Page>,
+
+    pub db: Option<Database>,
+    pub library: Library,
+    pub settings: Settings,
+    pub theme: ryuko::ThemeChoice,
+
+    pub player: Option<Player>,
+    pub queue: Queue,
+    pub playing: bool,
+    pub position: f64,
+    pub duration: f64,
+    pub now_path: Option<String>,
+    pub volume: f64,
+    pub muted: bool,
+    pub seek_preview: Option<f32>,
+    pub repeat: nari_core::queue::RepeatMode,
+
+    /// Keyed by cover file path, not song id: songs of one album share one texture.
+    pub covers: HashMap<String, Texture>,
+    pub artist_covers: HashMap<i64, Texture>,
+    pub playlist_covers: HashMap<i64, Texture>,
+
+    pub fonts_ready: bool,
+    pub body_font: Option<Font>,
+    pub display_font: Option<Font>,
+
+    pub search: ryuko::TextBuffer,
+    pub search_tab: i32,
+    pub settings_tab: i32,
+    pub lastfm_key: ryuko::TextBuffer,
+    pub new_playlist: ryuko::TextBuffer,
+    pub job_rx: Option<std::sync::mpsc::Receiver<String>>,
+    pub song_grid: GridState,
+    pub detail_grid: GridState,
+    pub sort: Sort,
+    pub filter: Filter,
+
+    pub accent: Option<(u8, u8, u8)>,
+    pub toasts: Vec<Toast>,
+    pub frame: u64,
+
+    pub lyrics: Option<Lyrics>,
+    pub lyrics_for: Option<i64>,
+    pub tag_form: Option<TagForm>,
+    pub add_to_playlist_song: Option<i64>,
+    pub rename_buffer: ryuko::TextBuffer,
+    pub rename_for: Option<i64>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            page: Page::Home,
+            back: Vec::new(),
+            forward: Vec::new(),
+            db: None,
+            library: Library::default(),
+            settings: Settings::default(),
+            theme: ryuko::ThemeChoice::System,
+            player: None,
+            queue: Queue::new(),
+            playing: false,
+            position: 0.0,
+            duration: 0.0,
+            now_path: None,
+            volume: 50.0,
+            muted: false,
+            seek_preview: None,
+            repeat: nari_core::queue::RepeatMode::Off,
+            covers: HashMap::new(),
+            artist_covers: HashMap::new(),
+            playlist_covers: HashMap::new(),
+            fonts_ready: false,
+            body_font: None,
+            display_font: None,
+            search: ryuko::TextBuffer::new(""),
+            search_tab: 0,
+            settings_tab: 0,
+            lastfm_key: ryuko::TextBuffer::new(""),
+            new_playlist: ryuko::TextBuffer::new(""),
+            job_rx: None,
+            song_grid: GridState::new(0),
+            detail_grid: GridState::new(0),
+            sort: Sort::default(),
+            filter: Filter::All,
+            accent: None,
+            toasts: Vec::new(),
+            frame: 0,
+            lyrics: None,
+            lyrics_for: None,
+            tag_form: None,
+            add_to_playlist_song: None,
+            rename_buffer: ryuko::TextBuffer::new(""),
+            rename_for: None,
+        }
+    }
+}
+
+impl State {
+    pub fn navigate(&mut self, page: Page) {
+        if self.page == page {
+            return;
+        }
+        self.back.push(self.page);
+        self.forward.clear();
+        self.page = page;
+        // Each page keeps its own scroll offset in Nora; here a fresh grid
+        // avoids showing a detail list scrolled to the middle.
+        self.detail_grid = GridState::new(0);
+    }
+
+    pub fn go_back(&mut self) {
+        if let Some(previous) = self.back.pop() {
+            self.forward.push(self.page);
+            self.page = previous;
+        }
+    }
+
+    pub fn go_forward(&mut self) {
+        if let Some(next) = self.forward.pop() {
+            self.back.push(self.page);
+            self.page = next;
+        }
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>) {
+        self.toasts.push(Toast {
+            text: text.into(),
+            frame: self.frame,
+        });
+        if self.toasts.len() > 3 {
+            self.toasts.remove(0);
+        }
+    }
+
+    pub fn now_playing(&self) -> Option<&Song> {
+        self.now_path
+            .as_deref()
+            .and_then(|path| self.library.songs.iter().find(|song| song.path == path))
+    }
+
+    /// Artwork for a song, shared between songs that carry the same picture.
+    pub fn cover(&self, song: &Song) -> Option<Texture> {
+        let path = self.library.cover_path(song)?;
+        self.covers.get(path).copied()
+    }
+
+    /// Loads every library list and opens the player once.
+    pub fn load(&mut self, ui: &mut ryuko::Ui) {
+        if !self.library.loaded {
+            self.library.loaded = true;
+            if let Ok(db) = Database::open() {
+                self.library.songs = queries::all_songs(&db).unwrap_or_default();
+                self.library.artists = queries::all_artists(&db).unwrap_or_default();
+                self.library.albums = queries::all_albums(&db).unwrap_or_default();
+                self.library.genres = queries::all_genres(&db).unwrap_or_default();
+                self.library.folders = queries::all_folders(&db).unwrap_or_default();
+                self.library.playlists = queries::all_playlists(&db).unwrap_or_default();
+                self.library.recent = queries::recently_played(&db, 30).unwrap_or_default();
+                self.library.most_played = queries::most_played(&db, 30).unwrap_or_default();
+                self.settings = Settings::load(&db).unwrap_or_default();
+                self.db = Some(db);
+            }
+            self.song_grid = GridState::new(self.library.songs.len());
+
+            for song in &self.library.songs {
+                if let Some(path) = self.library.cover_path(song) {
+                    if !self.covers.contains_key(path) {
+                        if let Some((texture, _, _)) = ui.image_load(path) {
+                            self.covers.insert(path.to_string(), texture);
+                        }
+                    }
+                }
+            }
+            for artist in &self.library.artists {
+                if let Some(path) = &artist.image_path {
+                    if let Some((texture, _, _)) = ui.image_load(path) {
+                        self.artist_covers.insert(artist.id, texture);
+                    }
+                }
+            }
+            for playlist in &self.library.playlists {
+                if let Some(path) = &playlist.cover_path {
+                    if let Some((texture, _, _)) = ui.image_load(path) {
+                        self.playlist_covers.insert(playlist.id, texture);
+                    }
+                }
+            }
+            self.accent = crate::theme::pick_accent(&self.library.songs);
+        }
+
+        if self.player.is_none() {
+            if let Ok(player) = Player::new() {
+                let _ = player.set_volume(self.settings.volume);
+                let _ = player.set_replaygain(&self.settings.replaygain);
+                let _ = player.set_gapless(self.settings.gapless);
+                let _ = player.set_rate(self.settings.playback_rate);
+                if self.settings.equalizer.enabled {
+                    let gains: Vec<f64> = self
+                        .settings
+                        .equalizer
+                        .bands
+                        .iter()
+                        .map(|band| *band as f64)
+                        .collect();
+                    let _ = player.set_equalizer(&gains);
+                }
+                self.player = Some(player);
+                self.volume = self.settings.volume;
+                self.theme = match self.settings.theme {
+                    nari_core::settings::Theme::Light => ryuko::ThemeChoice::Light,
+                    nari_core::settings::Theme::Dark => ryuko::ThemeChoice::Dark,
+                    nari_core::settings::Theme::System => ryuko::ThemeChoice::System,
+                };
+            }
+        }
+    }
+
+    /// Mirrors libmpv into the state the interface draws from.
+    pub fn sync_player(&mut self) {
+        let Some(player) = self.player.as_mut() else {
+            return;
+        };
+        let _ = player.poll();
+        let status: PlaybackStatus = player.status();
+        self.position = status.position_secs;
+        self.duration = status.duration_secs;
+        self.playing = matches!(status.state, PlayerState::Playing);
+        self.now_path = status.path;
+
+        if self.page == Page::Lyrics || self.page == Page::Fullscreen {
+            let current = self.now_playing().map(|song| {
+                (
+                    song.id,
+                    song.path.clone(),
+                    song.title.clone(),
+                    song.artists.first().cloned(),
+                    song.album.clone(),
+                    song.duration_secs,
+                )
+            });
+            if let Some((id, path, title, artist, album, duration)) = current {
+                if self.lyrics_for != Some(id) {
+                    self.lyrics_for = Some(id);
+                    self.lyrics = nari_core::lyrics::lyrics_for(
+                        std::path::Path::new(&path),
+                        &title,
+                        artist.as_deref().unwrap_or(""),
+                        album.as_deref(),
+                        duration,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Plays a song from the visible list, so next/previous walk what the
+    /// listener is looking at rather than the whole library.
+    pub fn play_from(&mut self, ids: &[i64], song_id: i64) {
+        let entries: Vec<nari_core::queue::QueueEntry> = ids
+            .iter()
+            .filter_map(|id| self.library.song(*id))
+            .map(|song| nari_core::queue::QueueEntry {
+                song_id: song.id,
+                path: song.path.clone(),
+            })
+            .collect();
+        let start = ids.iter().position(|id| *id == song_id).unwrap_or(0);
+        self.queue.load(entries, start);
+
+        if let Some(player) = self.player.as_ref() {
+            let paths: Vec<&str> = self
+                .queue
+                .entries()
+                .iter()
+                .map(|entry| entry.path.as_str())
+                .collect();
+            let _ = player.load_queue(&paths);
+            let _ = player.play_index(start);
+        }
+
+        if let Some(song) = self.library.song(song_id) {
+            self.lyrics_for = None;
+            self.lyrics = None;
+            if let Some(db) = &self.db {
+                let _ = queries::record_play(db, song.id);
+            }
+            self.accent = song
+                .accent
+                .as_deref()
+                .and_then(crate::theme::parse_hex)
+                .or(self.accent);
+        }
+    }
+
+    pub fn play_pause(&mut self) {
+        if let Some(player) = self.player.as_ref() {
+            let _ = player.toggle();
+        }
+    }
+
+    /// Pushes the current queue order to mpv and starts the current entry.
+    /// Needed after any reorder, because mpv keeps its own copy of the list.
+    pub fn apply_queue(&mut self) {
+        let Some(player) = self.player.as_ref() else {
+            return;
+        };
+        let paths: Vec<&str> = self
+            .queue
+            .entries()
+            .iter()
+            .map(|entry| entry.path.as_str())
+            .collect();
+        if !paths.is_empty() && player.load_queue(&paths).is_ok() {
+            let _ = player.play_index(self.queue.position());
+        }
+    }
+
+    pub fn toggle_favorite(&mut self, song_id: i64) {
+        let Some(song) = self.library.song(song_id).cloned() else {
+            return;
+        };
+        let value = !song.is_favorite;
+        if let Some(db) = &self.db {
+            let _ = queries::set_favorite(db, song_id, value);
+        }
+        if let Some(entry) = self.library.songs.iter_mut().find(|s| s.id == song_id) {
+            entry.is_favorite = value;
+        }
+    }
+
+    pub fn play_album(&mut self, album_id: i64) {
+        let songs = self
+            .db
+            .as_ref()
+            .and_then(|db| queries::album_songs(db, album_id).ok())
+            .unwrap_or_default();
+        let ids: Vec<i64> = songs.iter().map(|song| song.id).collect();
+        if let Some(first) = ids.first().copied() {
+            self.play_from(&ids, first);
+        }
+    }
+
+    pub fn play_artist(&mut self, artist_id: i64) {
+        let songs = self
+            .db
+            .as_ref()
+            .and_then(|db| queries::artist_songs(db, artist_id).ok())
+            .unwrap_or_default();
+        let ids: Vec<i64> = songs.iter().map(|song| song.id).collect();
+        if let Some(first) = ids.first().copied() {
+            self.play_from(&ids, first);
+        }
+    }
+
+    pub fn play_playlist(&mut self, playlist_id: i64) {
+        let songs = self
+            .db
+            .as_ref()
+            .and_then(|db| queries::playlist_songs(db, playlist_id).ok())
+            .unwrap_or_default();
+        let ids: Vec<i64> = songs.iter().map(|song| song.id).collect();
+        if let Some(first) = ids.first().copied() {
+            self.play_from(&ids, first);
+        }
+    }
+
+    pub fn next(&mut self) {
+        let Some(index) = self.queue.next_index() else {
+            return;
+        };
+        if let Some(player) = self.player.as_ref() {
+            let _ = player.play_index(index);
+        }
+        self.queue.set_position(index);
+    }
+
+    pub fn previous(&mut self) {
+        let Some(index) = self.queue.previous_index() else {
+            return;
+        };
+        if let Some(player) = self.player.as_ref() {
+            let _ = player.play_index(index);
+        }
+        self.queue.set_position(index);
+    }
+
+    pub fn seek_to(&mut self, seconds: f64) {
+        if let Some(player) = self.player.as_ref() {
+            let _ = player.seek_to(seconds);
+        }
+    }
+
+    pub fn set_volume(&mut self, volume: f64) {
+        self.volume = volume.clamp(0.0, 100.0);
+        self.settings.volume = self.volume;
+        if let Some(player) = self.player.as_ref() {
+            let _ = player.set_volume(self.volume);
+        }
+        if let Some(db) = &self.db {
+            let _ = self.settings.save(db);
+        }
+    }
+
+    pub fn save_settings(&self) {
+        if let Some(db) = &self.db {
+            let _ = self.settings.save(db);
+        }
+    }
+
+    /// Reloads every list and any artwork that appeared since the last load.
+    pub fn reload(&mut self, ui: &mut ryuko::Ui) {
+        let Some(db) = &self.db else {
+            return;
+        };
+        self.library.songs = queries::all_songs(db).unwrap_or_default();
+        self.library.artists = queries::all_artists(db).unwrap_or_default();
+        self.library.albums = queries::all_albums(db).unwrap_or_default();
+        self.library.genres = queries::all_genres(db).unwrap_or_default();
+        self.library.folders = queries::all_folders(db).unwrap_or_default();
+        self.library.playlists = queries::all_playlists(db).unwrap_or_default();
+        self.library.recent = queries::recently_played(db, 30).unwrap_or_default();
+        self.library.most_played = queries::most_played(db, 30).unwrap_or_default();
+        self.song_grid = GridState::new(self.library.songs.len());
+
+        for artist in &self.library.artists {
+            if let Some(path) = &artist.image_path {
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    self.artist_covers.entry(artist.id)
+                {
+                    if let Some((texture, _, _)) = ui.image_load(path) {
+                        entry.insert(texture);
+                    }
+                }
+            }
+        }
+        self.accent = crate::theme::pick_accent(&self.library.songs);
+    }
+
+    /// Runs a slow task off the UI thread and reports it when it finishes.
+    /// The task gets its own database connection because a rusqlite handle
+    /// cannot be shared across threads.
+    pub fn spawn_job(&mut self, name: &str, task: impl FnOnce() -> String + Send + 'static) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.job_rx = Some(rx);
+        self.toast(format!("{name}…"));
+        std::thread::spawn(move || {
+            let _ = tx.send(task());
+        });
+    }
+
+    pub fn poll_jobs(&mut self, ui: &mut ryuko::Ui) {
+        let Some(rx) = &self.job_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(message) => {
+                self.job_rx = None;
+                self.toast(message);
+                self.reload(ui);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.job_rx = None;
+            }
+        }
+    }
+
+    pub fn scan_folder(&mut self, path: String) {
+        self.spawn_job("Scanning", move || {
+            let result = (|| -> nari_core::Result<nari_core::scan::ScanSummary> {
+                let db = Database::open()?;
+                nari_core::scan::scan_folder(
+                    &db,
+                    std::path::Path::new(&path),
+                    nari_core::DEFAULT_MUSIC_EXTENSIONS,
+                )
+            })();
+            match result {
+                Ok(summary) => format!(
+                    "Scan done: {} added, {} updated, {} removed",
+                    summary.added, summary.updated, summary.removed
+                ),
+                Err(error) => format!("Scan failed: {error}"),
+            }
+        });
+    }
+
+    pub fn fetch_artist_info(&mut self, artist_id: i64) {
+        self.spawn_job("Fetching artist info", move || {
+            let result = (|| -> nari_core::Result<()> {
+                let db = Database::open()?;
+                nari_core::artist_info::enrich_artist(&db, artist_id, None)
+            })();
+            match result {
+                Ok(()) => "Artist info saved".to_string(),
+                Err(error) => format!("Artist info failed: {error}"),
+            }
+        });
+    }
+
+    pub fn fetch_missing_covers(&mut self) {
+        self.spawn_job("Fetching covers", move || {
+            let result = (|| -> nari_core::Result<u64> {
+                let db = Database::open()?;
+                nari_core::artist_info::fetch_missing_covers(&db)
+            })();
+            match result {
+                Ok(count) => format!("Covers fetched for {count} albums"),
+                Err(error) => format!("Cover fetch failed: {error}"),
+            }
+        });
+    }
+}

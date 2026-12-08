@@ -2,13 +2,20 @@
 
 //! Library scanning, the metadata database and the playback engine.
 
+pub mod artist_info;
+pub mod artwork;
 pub mod db;
 pub mod http;
+pub mod lastfm;
+pub mod library;
+pub mod lyrics;
 pub mod paths;
 pub mod player;
 pub mod queries;
+pub mod queue;
 pub mod scan;
 pub mod settings;
+pub mod tags;
 
 pub use db::Database;
 pub use http::{client as http_client, resolve_proxy};

@@ -28,6 +28,9 @@ impl Database {
         conn.execute_batch(include_str!("db/schema.sql"))?;
         let _ = conn.execute("ALTER TABLE songs ADD COLUMN cover_path TEXT", []);
         let _ = conn.execute("ALTER TABLE songs ADD COLUMN accent TEXT", []);
+        let _ = conn.execute("ALTER TABLE artists ADD COLUMN image_path TEXT", []);
+        let _ = conn.execute("ALTER TABLE artists ADD COLUMN bio TEXT", []);
+        let _ = conn.execute("ALTER TABLE artists ADD COLUMN similar TEXT", []);
         Ok(Self { conn })
     }
 }
