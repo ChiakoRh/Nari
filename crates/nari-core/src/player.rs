@@ -29,6 +29,13 @@ impl Player {
             init.set_option("audio-display", "no")?;
             init.set_option("force-window", "no")?;
             init.set_option("volume", "50")?;
+            // WASAPI in shared mode drops out as soon as another thread holds
+            // the CPU longer than the buffer. The default 0.2 s is short for a
+            // two-core machine that also paints its interface.
+            let _ = init.set_option("audio-buffer", "0.6");
+            // ReplayGain without this boosts loud masters past full scale, which
+            // is heard as crackle rather than as volume.
+            let _ = init.set_option("replaygain-clip", "yes");
             Ok(())
         })?;
 
