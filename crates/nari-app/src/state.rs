@@ -304,6 +304,8 @@ pub struct State {
     pub filter: Filter,
 
     pub accent: Option<(u8, u8, u8)>,
+    /// Accent and mode the palette was last mixed for; see `theme::apply_accent`.
+    pub accent_applied: Option<((u8, u8, u8), ryuko::ThemeMode)>,
     pub toasts: Vec<Toast>,
     pub frame: u64,
 
@@ -355,6 +357,7 @@ impl Default for State {
             sort: Sort::default(),
             filter: Filter::All,
             accent: None,
+            accent_applied: None,
             toasts: Vec::new(),
             frame: 0,
             lyrics: None,

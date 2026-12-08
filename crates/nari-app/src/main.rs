@@ -103,7 +103,6 @@ fn sidebar(ui: &mut Ui, state: &mut State) {
                     state.navigate(Page::Fullscreen);
                 }
             }
-            ui.muted(&format!("Nari {}", env!("CARGO_PKG_VERSION")));
         },
     );
 }
@@ -152,91 +151,115 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                 }
             });
 
-            ui.column(BoxOpts::new().width(Size::Grow(1.0)).gap(4.0), |ui| {
-                ui.row(BoxOpts::new().width(Size::Fill).gap(6.0), |ui| {
+            ui.column(
+                BoxOpts::new()
+                    .width(Size::Grow(1.0))
+                    .height(Size::Fill)
+                    .gap(4.0),
+                |ui| {
                     ui.spacer();
-                    if ui.icon_button(icons::SHUFFLE, ButtonOpts::new().tooltip("Shuffle")) {
-                        state.queue.shuffle();
-                        state.apply_queue();
-                    }
-                    if ui.icon_button(icons::SKIP_BACK, ButtonOpts::new().tooltip("Previous")) {
-                        state.previous();
-                    }
-                    let icon = if state.playing {
-                        icons::PAUSE
-                    } else {
-                        icons::PLAY
-                    };
-                    if ui.icon_button(icon, ButtonOpts::new().variant(ButtonVariant::Primary)) {
-                        state.play_pause();
-                    }
-                    if ui.icon_button(icons::SKIP_FORWARD, ButtonOpts::new().tooltip("Next")) {
-                        state.next();
-                    }
-                    if ui.icon_button(icons::REPEAT, ButtonOpts::new().tooltip("Repeat")) {
-                        state.repeat = match state.repeat {
-                            nari_core::queue::RepeatMode::Off => nari_core::queue::RepeatMode::All,
-                            nari_core::queue::RepeatMode::All => nari_core::queue::RepeatMode::One,
-                            nari_core::queue::RepeatMode::One => nari_core::queue::RepeatMode::Off,
+                    ui.row(BoxOpts::new().width(Size::Fill).gap(6.0), |ui| {
+                        ui.spacer();
+                        if ui.icon_button(icons::SHUFFLE, ButtonOpts::new().tooltip("Shuffle")) {
+                            state.queue.shuffle();
+                            state.apply_queue();
+                        }
+                        if ui.icon_button(icons::SKIP_BACK, ButtonOpts::new().tooltip("Previous")) {
+                            state.previous();
+                        }
+                        let icon = if state.playing {
+                            icons::PAUSE
+                        } else {
+                            icons::PLAY
                         };
-                        state.queue.set_repeat(state.repeat);
-                    }
+                        if ui.icon_button(icon, ButtonOpts::new().variant(ButtonVariant::Primary)) {
+                            state.play_pause();
+                        }
+                        if ui.icon_button(icons::SKIP_FORWARD, ButtonOpts::new().tooltip("Next")) {
+                            state.next();
+                        }
+                        if ui.icon_button(icons::REPEAT, ButtonOpts::new().tooltip("Repeat")) {
+                            state.repeat = match state.repeat {
+                                nari_core::queue::RepeatMode::Off => {
+                                    nari_core::queue::RepeatMode::All
+                                }
+                                nari_core::queue::RepeatMode::All => {
+                                    nari_core::queue::RepeatMode::One
+                                }
+                                nari_core::queue::RepeatMode::One => {
+                                    nari_core::queue::RepeatMode::Off
+                                }
+                            };
+                            state.queue.set_repeat(state.repeat);
+                        }
+                        ui.spacer();
+                    });
+                    ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                        ui.muted(&clock(state.position));
+                        let mut value = state.seek_preview.unwrap_or(state.position as f32);
+                        if ui.slider(
+                            " ",
+                            &mut value,
+                            0.0,
+                            state.duration.max(1.0) as f32,
+                            SliderOpts::new().show_value(false),
+                        ) {
+                            state.seek_preview = Some(value);
+                            state.seek_to(value as f64);
+                        }
+                        if let Some(preview) = state.seek_preview {
+                            if (state.position as f32 - preview).abs() < 1.0 {
+                                state.seek_preview = None;
+                            }
+                        }
+                        ui.muted(&clock(state.duration));
+                    });
                     ui.spacer();
-                });
-                ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
-                    ui.muted(&clock(state.position));
-                    let mut value = state.seek_preview.unwrap_or(state.position as f32);
-                    if ui.slider(
-                        " ",
-                        &mut value,
-                        0.0,
-                        state.duration.max(1.0) as f32,
-                        SliderOpts::new().show_value(false),
-                    ) {
-                        state.seek_preview = Some(value);
-                        state.seek_to(value as f64);
-                    }
-                    if let Some(preview) = state.seek_preview {
-                        if (state.position as f32 - preview).abs() < 1.0 {
-                            state.seek_preview = None;
+                },
+            );
+
+            ui.column(BoxOpts::new().height(Size::Fill).gap(2.0), |ui| {
+                ui.spacer();
+                ui.row(BoxOpts::new().gap(6.0), |ui| {
+                    let icon = if state.muted {
+                        icons::VOLUME_X
+                    } else {
+                        icons::VOLUME_2
+                    };
+                    if ui.icon_button(icon, ButtonOpts::new().tooltip("Mute")) {
+                        state.muted = !state.muted;
+                        let volume = if state.muted { 0.0 } else { state.volume };
+                        if let Some(player) = state.player.as_ref() {
+                            let _ = player.set_volume(volume);
                         }
                     }
-                    ui.muted(&clock(state.duration));
-                });
-            });
-
-            ui.row(BoxOpts::new().gap(6.0), |ui| {
-                let icon = if state.muted {
-                    icons::VOLUME_X
-                } else {
-                    icons::VOLUME_2
-                };
-                if ui.icon_button(icon, ButtonOpts::new().tooltip("Mute")) {
-                    state.muted = !state.muted;
-                    let volume = if state.muted { 0.0 } else { state.volume };
-                    if let Some(player) = state.player.as_ref() {
-                        let _ = player.set_volume(volume);
+                    let mut volume = state.volume as f32;
+                    if ui.slider(
+                        "  ",
+                        &mut volume,
+                        0.0,
+                        100.0,
+                        SliderOpts::new().show_value(false).width(Size::Px(90.0)),
+                    ) {
+                        state.set_volume(volume as f64);
                     }
-                }
-                let mut volume = state.volume as f32;
-                if ui.slider(
-                    "  ",
-                    &mut volume,
-                    0.0,
-                    100.0,
-                    SliderOpts::new().show_value(false).width(Size::Px(90.0)),
-                ) {
-                    state.set_volume(volume as f64);
-                }
-                if ui.icon_button(icons::LIST, ButtonOpts::new().tooltip("Queue")) {
-                    state.navigate(Page::Queue);
-                }
-                if ui.icon_button(icons::FILE_TEXT, ButtonOpts::new().tooltip("Lyrics")) {
-                    state.navigate(Page::Lyrics);
-                }
-                if ui.icon_button(icons::MAXIMIZE_2, ButtonOpts::new().tooltip("Now playing")) {
-                    state.navigate(Page::Fullscreen);
-                }
+                    ui.row(
+                        BoxOpts::new().width(Size::Px(38.0)).height(Size::Px(28.0)),
+                        |ui| {
+                            ui.muted(&format!("{}%", state.volume.round()));
+                        },
+                    );
+                    if ui.icon_button(icons::LIST, ButtonOpts::new().tooltip("Queue")) {
+                        state.navigate(Page::Queue);
+                    }
+                    if ui.icon_button(icons::FILE_TEXT, ButtonOpts::new().tooltip("Lyrics")) {
+                        state.navigate(Page::Lyrics);
+                    }
+                    if ui.icon_button(icons::MAXIMIZE_2, ButtonOpts::new().tooltip("Now playing")) {
+                        state.navigate(Page::Fullscreen);
+                    }
+                });
+                ui.spacer();
             });
         },
     );
@@ -413,8 +436,18 @@ fn main() {
         state.sync_player();
         state.poll_jobs(ui);
         demo_queue(&mut state);
-        ui.set_theme(theme::theme_mode(state.theme));
-        theme::apply_accent(ui, state.accent);
+        // Theme debugging: `NARI_ACCENT=#f18c11` pins the palette to one colour.
+        if let Ok(hex) = std::env::var("NARI_ACCENT") {
+            state.accent = theme::parse_hex(&hex);
+        }
+        // `set_theme` rebuilds the whole palette, so calling it every frame wipes
+        // the cover colours `apply_accent` mixed in a frame earlier.
+        let mode = theme::theme_mode(state.theme);
+        if ui.theme_mode() != mode {
+            ui.set_theme(mode);
+            state.accent_applied = None;
+        }
+        theme::apply_accent(ui, state.accent, &mut state.accent_applied);
         shortcuts(ui, &mut state);
 
         ui.column(

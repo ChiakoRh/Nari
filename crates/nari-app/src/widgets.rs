@@ -8,8 +8,8 @@
 
 use nari_core::ipc::Song;
 use ryuko::{
-    icons, AvatarOpts, BoxOpts, ButtonOpts, ButtonVariant, CardOpts, Color, EmptyOpts, ImageOpts,
-    MenuItemOpts, SelectOpts, Size, Texture, Token, Ui,
+    icons, AvatarOpts, BoxOpts, ButtonOpts, ButtonVariant, CardOpts, Color, EmptyOpts, GridColumn,
+    GridOpts, GridState, ImageOpts, MenuItemOpts, SelectOpts, Size, TextAlign, Texture, Token, Ui,
 };
 
 use crate::state::{Filter, Library, Page, Sort, SortField, State};
@@ -72,7 +72,23 @@ pub fn cover(ui: &mut Ui, texture: Option<Texture>, size: f32, radius: f32) {
                     .height(Size::Px(size))
                     .radius(radius)
                     .bg(Color::token(Token::SurfaceRaised)),
-                |_| {},
+                |ui| {
+                    // An empty grey square reads as a loading bug; a dim note
+                    // says "this song has no artwork".
+                    ui.column(BoxOpts::new().width(Size::Fill).height(Size::Fill), |ui| {
+                        ui.spacer();
+                        ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                            ui.spacer();
+                            ui.icon(
+                                icons::MUSIC,
+                                (size * 0.36).min(28.0),
+                                Color::token(Token::TextMuted),
+                            );
+                            ui.spacer();
+                        });
+                        ui.spacer();
+                    });
+                },
             );
         }
     }
@@ -97,13 +113,16 @@ pub fn artist_picture(ui: &mut Ui, name: &str, texture: Option<Texture>, size: f
 }
 
 pub fn heart(ui: &mut Ui, active: bool) -> bool {
+    // A filled chip reads as a selected filter; Nora and Nari keep the button
+    // plain and only tint the glyph.
     ui.icon_button(
         icons::HEART,
         ButtonOpts::new()
-            .variant(if active {
-                ButtonVariant::Primary
+            .variant(ButtonVariant::Ghost)
+            .color(if active {
+                Color::token(Token::Danger)
             } else {
-                ButtonVariant::Ghost
+                Color::token(Token::TextSecondary)
             })
             .tooltip(if active {
                 "Remove from favorites"
@@ -111,32 +130,6 @@ pub fn heart(ui: &mut Ui, active: bool) -> bool {
                 "Favorite"
             }),
     )
-}
-
-fn column_label(ui: &mut Ui, text: &str, width: f32) {
-    ui.row(
-        BoxOpts::new().width(Size::Px(width)).height(Size::Px(24.0)),
-        |ui| {
-            ui.secondary(text);
-        },
-    );
-}
-
-/// Header that lines up with `song_rows` below it.
-pub fn song_columns(ui: &mut Ui) {
-    ui.row(
-        BoxOpts::new().width(Size::Fill).pad_xy(14.0, 4.0).gap(12.0),
-        |ui| {
-            column_label(ui, "#", 28.0);
-            ui.row(BoxOpts::new().width(Size::Grow(1.0)), |ui| {
-                ui.secondary("Title")
-            });
-            column_label(ui, "Artist", 170.0);
-            column_label(ui, "Album", 150.0);
-            column_label(ui, "Time", 55.0);
-            column_label(ui, "", 30.0);
-        },
-    );
 }
 
 /// What a row menu or a double click asked for, applied after the menu closes
@@ -207,137 +200,143 @@ fn row_menu(ui: &mut Ui, id: &str, song: &Song) -> Option<RowAction> {
 /// it, double clicking opens its page.
 pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
     let playing_id = state.now_playing().map(|song| song.id);
-    let count = ids.len() as i32;
-    ui.virtual_list("song_rows", count, SONG_ROW_HEIGHT, height, |ui, row| {
-        let song_id = ids[row as usize];
-        let Some(song) = state.library.song(song_id) else {
-            return;
-        };
+    // A data grid is one container with a header and a row per song, which is
+    // how Nora and Nari draw a library list. Per-row cards read as separate
+    // objects floating on the page.
+    let columns = [
+        GridColumn::new("#").width(44.0).fixed(true),
+        GridColumn::new("Title").width(320.0).fixed(true),
+        GridColumn::new("Artist").width(170.0).priority(2),
+        GridColumn::new("Album").width(160.0).priority(3),
+        GridColumn::new("Time").width(70.0).align(TextAlign::End),
+        GridColumn::new("").width(56.0).fixed(true),
+    ];
+    let mut grid = GridState::default();
+    ui.data_grid(
+        "song_rows",
+        &columns,
+        ids.len() as i32,
+        &mut grid,
+        GridOpts::new().row_height(SONG_ROW_HEIGHT).height(height),
+        |ui, row, clicked_row| {
+            let song_id = ids[row as usize];
+            let Some(song) = state.library.song(song_id) else {
+                return;
+            };
 
-        // Copy what the row draws before any mutable use of `state`.
-        let title = song.title.clone();
-        let artists = song.artists.join(", ");
-        let album = song.album.clone().unwrap_or_default();
-        let duration = song.duration_secs;
-        let favorite = song.is_favorite;
-        let cover_tex = state
-            .library
-            .song(song_id)
-            .and_then(|song| state.cover(song));
+            // Copy what the row draws before any mutable use of `state`.
+            let title = song.title.clone();
+            let artists = song.artists.join(", ");
+            let album = song.album.clone().unwrap_or_default();
+            let duration = song.duration_secs;
+            let favorite = song.is_favorite;
+            let cover_tex = state
+                .library
+                .song(song_id)
+                .and_then(|song| state.cover(song));
 
-        let mut clicked = false;
-        clicked |= ui.card(
-            CardOpts::new()
-                .id(format!("song-row-{song_id}"))
-                .hoverable(true)
-                .selected(playing_id == Some(song_id))
-                .width(Size::Fill)
-                .pad_xy(16.0, 8.0)
-                .gap(12.0),
-            |ui| {
-                ui.row(BoxOpts::new().width(Size::Fill).gap(12.0), |ui| {
-                    ui.row(
-                        BoxOpts::new().width(Size::Px(28.0)).height(Size::Px(28.0)),
-                        |ui| {
-                            ui.secondary(&(row + 1).to_string());
-                        },
-                    );
+            ui.grid_cell(|ui| {
+                if playing_id == Some(song_id) {
+                    ui.icon(icons::PLAY, 12.0, Color::token(Token::Accent));
+                } else {
+                    ui.secondary(&(row + 1).to_string());
+                }
+            });
+            ui.grid_cell(|ui| {
+                ui.row(BoxOpts::new().width(Size::Fill).gap(10.0), |ui| {
                     cover(ui, cover_tex, 36.0, 6.0);
                     ui.row(BoxOpts::new().width(Size::Grow(1.0)), |ui| {
-                        ui.text(&shorten(&title, 46));
+                        if playing_id == Some(song_id) {
+                            ui.label(&shorten(&title, 46));
+                        } else {
+                            ui.text(&shorten(&title, 46));
+                        }
                     });
-                    ui.row(BoxOpts::new().width(Size::Px(170.0)), |ui| {
-                        ui.secondary(&shorten(&artists, 22));
-                    });
-                    ui.row(BoxOpts::new().width(Size::Px(150.0)), |ui| {
-                        ui.secondary(&shorten(&album, 18));
-                    });
-                    ui.row(
-                        BoxOpts::new().width(Size::Px(55.0)).height(Size::Px(28.0)),
-                        |ui| {
-                            ui.secondary(&clock(duration));
-                        },
-                    );
-                    if heart(ui, favorite) {
-                        state.toggle_favorite(song_id);
-                    }
                 });
-            },
-        );
+            });
+            ui.grid_cell_text(&shorten(&artists, 22));
+            ui.grid_cell_text(&shorten(&album, 18));
+            ui.grid_cell_text(&clock(duration));
+            ui.grid_cell(|ui| {
+                if heart(ui, favorite) {
+                    state.toggle_favorite(song_id);
+                }
+            });
 
-        let action = state
-            .library
-            .song(song_id)
-            .cloned()
-            .and_then(|song| row_menu(ui, &format!("song-menu-{song_id}"), &song));
+            let action = state
+                .library
+                .song(song_id)
+                .cloned()
+                .and_then(|song| row_menu(ui, &format!("song-menu-{song_id}"), &song));
 
-        match action {
-            Some(RowAction::Play) => state.play_from(ids, song_id),
-            Some(RowAction::PlayNext) => {
-                if let Some(song) = state.library.song(song_id) {
-                    let entry = nari_core::queue::QueueEntry {
-                        song_id,
-                        path: song.path.clone(),
-                    };
-                    state.queue.play_next(entry);
-                    state.toast("Playing next");
-                }
-            }
-            Some(RowAction::Queue) => {
-                if let Some(song) = state.library.song(song_id) {
-                    let entry = nari_core::queue::QueueEntry {
-                        song_id,
-                        path: song.path.clone(),
-                    };
-                    state.queue.append(entry);
-                    state.toast("Added to queue");
-                }
-            }
-            Some(RowAction::Favorite) => state.toggle_favorite(song_id),
-            Some(RowAction::Info) => state.navigate(Page::SongInfo(song_id)),
-            Some(RowAction::Album) => {
-                let album = state
-                    .library
-                    .song(song_id)
-                    .and_then(|song| song.album.clone());
-                if let Some(album) = album {
-                    if let Some(found) = state
-                        .library
-                        .albums
-                        .iter()
-                        .find(|entry| entry.title == album)
-                    {
-                        let album_id = found.id;
-                        state.navigate(Page::AlbumInfo(album_id));
-                    }
-                }
-            }
-            Some(RowAction::Reparse) => {
-                if let Some(db) = &state.db {
+            match action {
+                Some(RowAction::Play) => state.play_from(ids, song_id),
+                Some(RowAction::PlayNext) => {
                     if let Some(song) = state.library.song(song_id) {
-                        let path = song.path.clone();
-                        let _ = nari_core::scan::rescan_file(db, std::path::Path::new(&path));
+                        let entry = nari_core::queue::QueueEntry {
+                            song_id,
+                            path: song.path.clone(),
+                        };
+                        state.queue.play_next(entry);
+                        state.toast("Playing next");
                     }
                 }
-                state.reload(ui);
-                state.toast("Song re-read");
-            }
-            Some(RowAction::Blacklist(value)) => {
-                if let Some(db) = &state.db {
-                    let _ = nari_core::library::set_song_blacklisted(db, song_id, value);
+                Some(RowAction::Queue) => {
+                    if let Some(song) = state.library.song(song_id) {
+                        let entry = nari_core::queue::QueueEntry {
+                            song_id,
+                            path: song.path.clone(),
+                        };
+                        state.queue.append(entry);
+                        state.toast("Added to queue");
+                    }
                 }
-                if let Some(entry) = state.library.songs.iter_mut().find(|s| s.id == song_id) {
-                    entry.is_blacklisted = value;
+                Some(RowAction::Favorite) => state.toggle_favorite(song_id),
+                Some(RowAction::Info) => state.navigate(Page::SongInfo(song_id)),
+                Some(RowAction::Album) => {
+                    let album = state
+                        .library
+                        .song(song_id)
+                        .and_then(|song| song.album.clone());
+                    if let Some(album) = album {
+                        if let Some(found) = state
+                            .library
+                            .albums
+                            .iter()
+                            .find(|entry| entry.title == album)
+                        {
+                            let album_id = found.id;
+                            state.navigate(Page::AlbumInfo(album_id));
+                        }
+                    }
                 }
+                Some(RowAction::Reparse) => {
+                    if let Some(db) = &state.db {
+                        if let Some(song) = state.library.song(song_id) {
+                            let path = song.path.clone();
+                            let _ = nari_core::scan::rescan_file(db, std::path::Path::new(&path));
+                        }
+                    }
+                    state.reload(ui);
+                    state.toast("Song re-read");
+                }
+                Some(RowAction::Blacklist(value)) => {
+                    if let Some(db) = &state.db {
+                        let _ = nari_core::library::set_song_blacklisted(db, song_id, value);
+                    }
+                    if let Some(entry) = state.library.songs.iter_mut().find(|s| s.id == song_id) {
+                        entry.is_blacklisted = value;
+                    }
+                }
+                Some(RowAction::AddToPlaylist) => state.toast("Playlists page: create one first"),
+                None => {}
             }
-            Some(RowAction::AddToPlaylist) => state.toast("Playlists page: create one first"),
-            None => {}
-        }
 
-        if clicked {
-            state.play_from(ids, song_id);
-        }
-    });
+            if clicked_row {
+                state.play_from(ids, song_id);
+            }
+        },
+    );
 }
 
 pub fn album_tile(ui: &mut Ui, state: &mut State, album: &nari_core::ipc::Album, width: f32) {

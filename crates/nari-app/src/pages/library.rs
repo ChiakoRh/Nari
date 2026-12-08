@@ -12,7 +12,7 @@ use crate::pages::frame;
 use crate::state::{Page, SortField, State};
 use crate::widgets::{
     album_tile, arrange, artist_tile, count_label, empty, genre_tile, page_header, playlist_tile,
-    song_columns, song_rows, sort_filter_bar, tile_rows,
+    song_rows, sort_filter_bar, tile_rows,
 };
 
 fn toolbar(ui: &mut Ui, state: &mut State, ids: &[i64], fields: &[(SortField, &str)]) {
@@ -61,7 +61,6 @@ pub fn songs(ui: &mut Ui, state: &mut State) {
                 (SortField::DateAdded, "Added"),
             ],
         );
-        song_columns(ui);
 
         let arranged = arrange(
             &state.library,

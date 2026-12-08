@@ -63,14 +63,14 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                 }
             });
 
-            ui.row(
+            ui.column(
                 BoxOpts::new().width(Size::Fill).height(Size::Grow(1.0)),
                 |ui| {
                     ui.spacer();
                     ui.column(BoxOpts::new().width(Size::Px(460.0)).gap(12.0), |ui| {
                         ui.row(BoxOpts::new().width(Size::Fill), |ui| {
                             ui.spacer();
-                            cover(ui, texture, 320.0, 16.0);
+                            cover(ui, texture, 360.0, 18.0);
                             ui.spacer();
                         });
 

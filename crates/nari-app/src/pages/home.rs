@@ -3,7 +3,7 @@
 //! Home: shortcuts, quick picks as compact rows, then albums and artists.
 
 use nari_core::ipc::{Album, Song};
-use ryuko::{icons, BadgeOpts, BoxOpts, CardOpts, Color, ScrollOpts, Size, Token, Ui};
+use ryuko::{icons, BadgeOpts, BoxOpts, CardOpts, Color, ScrollOpts, Size, Ui};
 
 use crate::pages::frame;
 use crate::state::{Page, State};
@@ -16,37 +16,49 @@ fn special_card(
     icon: &str,
     title: &str,
     subtitle: &str,
-    accent: Color,
+    tile: Color,
 ) {
     let clicked = ui.card(
         CardOpts::new()
             .id(format!("home-special-{title}"))
             .hoverable(true)
             .width(Size::Grow(1.0))
-            .height(Size::Px(96.0))
-            .pad(14.0)
+            .height(Size::Px(108.0))
+            .pad(16.0)
             .gap(12.0),
         |ui| {
-            ui.row(BoxOpts::new().width(Size::Fill).gap(14.0), |ui| {
+            ui.row(BoxOpts::new().width(Size::Fill).gap(16.0), |ui| {
                 ui.boxed(
                     BoxOpts::new()
-                        .width(Size::Px(68.0))
-                        .height(Size::Px(68.0))
-                        .radius(12.0)
-                        .bg(Color::token(Token::SurfaceRaised)),
+                        .width(Size::Px(76.0))
+                        .height(Size::Px(76.0))
+                        .radius(14.0)
+                        .bg(tile),
                     |ui| {
-                        ui.icon(icon, 30.0, accent);
+                        ui.column(BoxOpts::new().width(Size::Fill).height(Size::Fill), |ui| {
+                            ui.spacer();
+                            ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                                ui.spacer();
+                                ui.icon(icon, 34.0, Color::rgb(255, 255, 255));
+                                ui.spacer();
+                            });
+                            ui.spacer();
+                        });
                     },
                 );
                 ui.column(
                     BoxOpts::new()
                         .width(Size::Grow(1.0))
                         .height(Size::Fill)
-                        .gap(4.0),
+                        .gap(3.0),
                     |ui| {
                         ui.spacer();
-                        ui.heading(title, 3);
+                        ui.heading(title, 2);
                         ui.muted(subtitle);
+                        ui.row(BoxOpts::new().gap(6.0), |ui| {
+                            ui.secondary("Open");
+                            ui.icon(icons::ARROW_RIGHT, 14.0, tile);
+                        });
                         ui.spacer();
                     },
                 );
@@ -66,15 +78,15 @@ fn quick_row(ui: &mut Ui, state: &mut State, song: &Song, ids: &[i64]) {
         CardOpts::new()
             .id(format!("home-quick-{song_id}"))
             .hoverable(true)
-            .width(Size::Fill)
-            .height(Size::Px(56.0))
-            .pad_xy(8.0, 6.0)
+            .width(Size::Grow(1.0))
+            .height(Size::Px(64.0))
+            .pad_xy(10.0, 8.0)
             .gap(10.0),
         |ui| {
-            ui.row(BoxOpts::new().width(Size::Fill).gap(10.0), |ui| {
-                cover(ui, texture, 40.0, 6.0);
+            ui.row(BoxOpts::new().width(Size::Fill).gap(12.0), |ui| {
+                cover(ui, texture, 48.0, 6.0);
                 ui.column(BoxOpts::new().width(Size::Grow(1.0)).gap(1.0), |ui| {
-                    ui.text(&shorten(&song.title, 30));
+                    ui.label(&shorten(&song.title, 30));
                     ui.muted(&shorten(&song.artists.join(", "), 30));
                 });
                 ui.muted(&crate::widgets::clock(song.duration_secs));
@@ -132,7 +144,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                     icons::HEART,
                     "Favorites",
                     &format!("{favorites} songs you loved"),
-                    Color::token(Token::Accent),
+                    Color::rgb(236, 90, 150),
                 );
                 let history = state.library.recent.len();
                 special_card(
@@ -142,7 +154,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                     icons::HISTORY,
                     "History",
                     &format!("{history} recently played"),
-                    Color::token(Token::Accent),
+                    Color::rgb(84, 140, 240),
                 );
             });
 
@@ -162,7 +174,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                 ui.heading("Recently added", 2);
                 ui.row(BoxOpts::new().gap(14.0), |ui| {
                     for album in &albums {
-                        album_tile(ui, state, album, 170.0);
+                        album_tile(ui, state, album, 168.0);
                     }
                 });
             }
@@ -171,7 +183,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                 ui.heading("Artists", 2);
                 ui.row(BoxOpts::new().gap(14.0), |ui| {
                     for artist in &artists {
-                        artist_tile(ui, state, artist, 170.0);
+                        artist_tile(ui, state, artist, 168.0);
                     }
                 });
             }

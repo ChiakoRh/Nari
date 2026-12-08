@@ -38,24 +38,55 @@ pub fn pick_accent(songs: &[Song]) -> Option<(u8, u8, u8)> {
     best.1
 }
 
-/// Nari follows the library's own artwork instead of a fixed accent. The theme
-/// resets on a theme switch, so this runs every frame.
-pub fn apply_accent(ui: &mut Ui, accent: Option<(u8, u8, u8)>) {
+/// Nari follows the library's own artwork instead of a fixed accent. Mixing is
+/// relative to the colors already in the theme, so it has to run once per
+/// accent instead of on every frame; `State::accent_applied` remembers the last
+/// pair of accent and mode it painted.
+pub fn apply_accent(
+    ui: &mut Ui,
+    accent: Option<(u8, u8, u8)>,
+    applied: &mut Option<((u8, u8, u8), ThemeMode)>,
+) {
     let Some((red, green, blue)) = accent else {
         return;
     };
+    let mode = ui.theme_mode();
+    if *applied == Some(((red, green, blue), mode)) {
+        return;
+    }
+    *applied = Some(((red, green, blue), mode));
+
+    let tint = Color::rgb(red, green, blue);
+    let dark = mode == ThemeMode::Dark;
+    // A cover colour on the background is what makes a player feel like it
+    // belongs to the song; a few percent is enough, more hides the UI.
+    let levels: [(Token, f32); 5] = [
+        (Token::Background, if dark { 0.26 } else { 0.16 }),
+        (Token::Surface, if dark { 0.28 } else { 0.18 }),
+        (Token::SurfaceRaised, 0.32),
+        (Token::SurfaceMuted, 0.30),
+        (Token::Border, 0.55),
+    ];
     let mut theme = ui.theme();
-    theme.set_color(Token::Accent, Color::rgb(red, green, blue));
-    let strong = (
+    for (token, amount) in levels {
+        let base = theme.color(token);
+        theme.set_color(token, base.mix(tint, amount));
+    }
+    let secondary = theme.color(Token::TextSecondary);
+    theme.set_color(Token::TextSecondary, secondary.mix(tint, 0.22));
+
+    theme.set_color(Token::Accent, tint);
+    let strong = base_strong(red, green, blue);
+    theme.set_color(Token::AccentStrong, strong);
+    theme.set_color(Token::AccentSubtle, Color::rgba(red, green, blue, 40));
+}
+
+fn base_strong(red: u8, green: u8, blue: u8) -> Color {
+    Color::rgb(
         red.saturating_add(40),
         green.saturating_add(40),
         blue.saturating_add(40),
-    );
-    theme.set_color(
-        Token::AccentStrong,
-        Color::rgb(strong.0, strong.1, strong.2),
-    );
-    theme.set_color(Token::AccentSubtle, Color::rgba(red, green, blue, 40));
+    )
 }
 
 pub fn theme_mode(choice: ryuko::ThemeChoice) -> ThemeMode {
