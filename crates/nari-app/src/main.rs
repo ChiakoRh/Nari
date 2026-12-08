@@ -427,6 +427,12 @@ fn main() {
             state.page = found;
         }
     }
+    // Screenshot aid: `NARI_SETTINGS_TAB=1` opens a settings tab without a click.
+    if let Ok(tab) = std::env::var("NARI_SETTINGS_TAB") {
+        if let Ok(index) = tab.parse::<i32>() {
+            state.settings_tab = index.clamp(0, 5);
+        }
+    }
     let mut app = App::new(AppDesc::new("Nari").size(1180, 760));
 
     while app.frame(|ui| {
@@ -434,6 +440,14 @@ fn main() {
         theme::load_fonts(ui, &mut state);
         state.load(ui);
         state.sync_player();
+        // Screenshot aid: `NARI_THEME=light` pins the mode after settings load.
+        if let Ok(choice) = std::env::var("NARI_THEME") {
+            state.theme = match choice.as_str() {
+                "light" => ryuko::ThemeChoice::Light,
+                "dark" => ryuko::ThemeChoice::Dark,
+                _ => ryuko::ThemeChoice::System,
+            };
+        }
         state.poll_jobs(ui);
         demo_queue(&mut state);
         // Theme debugging: `NARI_ACCENT=#f18c11` pins the palette to one colour.
@@ -447,7 +461,19 @@ fn main() {
             ui.set_theme(mode);
             state.accent_applied = None;
         }
-        theme::apply_accent(ui, state.accent, &mut state.accent_applied);
+        theme::apply_accent(
+            ui,
+            if state.settings.dynamic_theme {
+                state.accent
+            } else {
+                None
+            },
+            theme::VARIANTS[state
+                .settings
+                .dynamic_variant
+                .min(theme::VARIANTS.len() - 1)],
+            &mut state.accent_applied,
+        );
         shortcuts(ui, &mut state);
 
         ui.column(

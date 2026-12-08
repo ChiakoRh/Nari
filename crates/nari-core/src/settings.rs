@@ -119,6 +119,8 @@ impl EqualizerSettings {
 pub struct Settings {
     pub theme: Theme,
     pub accent: Option<String>,
+    pub dynamic_theme: bool,
+    pub dynamic_variant: usize,
     pub corner_style: String,
     pub font_scale: f32,
     pub row_density: String,
@@ -203,6 +205,8 @@ impl Default for Settings {
         Self {
             theme: Theme::System,
             accent: None,
+            dynamic_theme: true,
+            dynamic_variant: 4,
             corner_style: "Subtle".to_string(),
             font_scale: 1.0,
             row_density: "Regular".to_string(),
@@ -325,6 +329,14 @@ mod tests {
         let json = serde_json::to_string(&original).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(original, restored);
+    }
+
+    #[test]
+    fn older_settings_files_get_the_dynamic_theme_defaults() {
+        let json = r#"{"theme":"Dark","accent":null}"#;
+        let settings: Settings = serde_json::from_str(json).unwrap();
+        assert!(settings.dynamic_theme);
+        assert_eq!(settings.dynamic_variant, 4);
     }
 
     #[test]
