@@ -42,29 +42,48 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         match state.lyrics.clone() {
             Some(lyrics) if !lyrics.is_empty() => {
                 let active = lyrics.active_index(position_ms);
-                ui.scroll(ScrollOpts::new().height(Size::Fill).gap(4.0), |ui| {
-                    for (index, line) in lyrics.lines.iter().enumerate() {
-                        let is_active = active == Some(index);
-                        let clicked = ui.card(
-                            CardOpts::new()
-                                .id(format!("lyric-{index}"))
-                                .hoverable(true)
-                                .selected(is_active)
-                                .width(Size::Fill)
-                                .pad(8.0),
-                            |ui| {
-                                if is_active {
-                                    ui.heading(&line.text, 3);
-                                } else {
-                                    ui.secondary(&line.text);
-                                }
-                            },
-                        );
-                        if clicked && line.time_ms >= 0 {
-                            state.seek_to(line.time_ms as f64 / 1000.0);
+                let mut tops: Vec<f32> = Vec::with_capacity(lyrics.lines.len());
+                let mut cursor = 0.0;
+                ui.scroll(
+                    ScrollOpts::new()
+                        .id("lyrics-list")
+                        .height(Size::Fill)
+                        .gap(4.0),
+                    |ui| {
+                        for (index, line) in lyrics.lines.iter().enumerate() {
+                            tops.push(cursor);
+                            let is_active = active == Some(index);
+                            let clicked = ui.card(
+                                CardOpts::new()
+                                    .id(format!("lyric-{index}"))
+                                    .hoverable(true)
+                                    .selected(is_active)
+                                    .width(Size::Fill)
+                                    .pad(8.0),
+                                |ui| {
+                                    if is_active {
+                                        ui.heading(&line.text, 3);
+                                    } else {
+                                        ui.secondary(&line.text);
+                                    }
+                                },
+                            );
+                            // Measured, not assumed: active and inactive lines
+                            // use different type sizes.
+                            cursor += ui.last_rect().h + 4.0;
+                            if clicked && line.time_ms >= 0 {
+                                state.seek_to(line.time_ms as f64 / 1000.0);
+                            }
                         }
+                    },
+                );
+                if let Some(index) = active {
+                    if state.lyrics_anchor != Some((song.id, index)) {
+                        state.lyrics_anchor = Some((song.id, index));
+                        let top = tops.get(index).copied().unwrap_or(0.0);
+                        ui.scroll_to("lyrics-list", (top - 120.0).max(0.0));
                     }
-                });
+                }
             }
             _ => {
                 ui.secondary("No lyrics loaded for this song.");

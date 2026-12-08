@@ -309,6 +309,9 @@ pub struct State {
 
     pub lyrics: Option<Lyrics>,
     pub lyrics_for: Option<i64>,
+    /// Song and active line the lyrics list last scrolled to, so a manual
+    /// scroll is not pulled back on every frame.
+    pub lyrics_anchor: Option<(i64, usize)>,
     pub tag_form: Option<TagForm>,
     pub add_to_playlist_song: Option<i64>,
     pub rename_buffer: ryuko::TextBuffer,
@@ -356,6 +359,7 @@ impl Default for State {
             frame: 0,
             lyrics: None,
             lyrics_for: None,
+            lyrics_anchor: None,
             tag_form: None,
             add_to_playlist_song: None,
             rename_buffer: ryuko::TextBuffer::new(""),
