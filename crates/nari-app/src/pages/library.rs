@@ -119,12 +119,12 @@ pub fn albums(ui: &mut Ui, state: &mut State) {
             ui,
             "album-grid",
             albums.len(),
-            4,
-            260.0,
+            5,
+            262.0,
             Size::Fill,
             |ui, index| {
                 let album = albums[index].clone();
-                album_tile(ui, state, &album, 176.0);
+                album_tile(ui, state, &album, 170.0);
             },
         );
     });
@@ -167,11 +167,11 @@ pub fn artists(ui: &mut Ui, state: &mut State) {
             "artist-grid",
             artists.len(),
             5,
-            230.0,
+            228.0,
             Size::Fill,
             |ui, index| {
                 let artist = artists[index].clone();
-                artist_tile(ui, state, &artist, 146.0);
+                artist_tile(ui, state, &artist, 170.0);
             },
         );
     });
@@ -189,12 +189,12 @@ pub fn genres(ui: &mut Ui, state: &mut State) {
             ui,
             "genre-grid",
             genres.len(),
-            3,
-            110.0,
+            4,
+            98.0,
             Size::Fill,
             |ui, index| {
                 let genre = genres[index].clone();
-                genre_tile(ui, state, &genre, 262.0);
+                genre_tile(ui, state, &genre, 210.0);
             },
         );
     });
@@ -307,11 +307,11 @@ pub fn playlists(ui: &mut Ui, state: &mut State) {
             "playlist-grid",
             playlists.len(),
             5,
-            230.0,
+            248.0,
             Size::Fill,
             |ui, index| {
                 let playlist = playlists[index].clone();
-                playlist_tile(ui, state, &playlist, 146.0);
+                playlist_tile(ui, state, &playlist, 170.0);
             },
         );
     });

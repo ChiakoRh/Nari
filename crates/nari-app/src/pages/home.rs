@@ -5,6 +5,7 @@
 use nari_core::ipc::Album;
 use ryuko::{icons, BadgeOpts, BoxOpts, CardOpts, ScrollOpts, Size, Ui};
 
+use crate::pages::frame;
 use crate::state::{Page, State};
 use crate::widgets::{album_tile, artist_tile, cover, shorten};
 
@@ -49,9 +50,10 @@ pub fn page(ui: &mut Ui, state: &mut State) {
     let songs = state.library.songs.len();
     let played = state.now_playing().map(|song| song.title.clone());
 
-    // One scroll for the whole page: nested scroll areas steal the wheel and
-    // draw several scrollbars.
-    ui.scroll(ScrollOpts::new().height(Size::Fill).gap(14.0), |ui| {
+    frame(ui, |ui| {
+        // One scroll for the whole page: nested scroll areas steal the wheel and
+        // draw several scrollbars.
+        ui.scroll(ScrollOpts::new().height(Size::Fill).gap(14.0), |ui| {
         ui.heading("Welcome back", 1);
         ui.secondary(&format!(
             "{songs} songs, {} albums, {} artists",
@@ -76,7 +78,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         for chunk in albums.chunks(4) {
             ui.row(BoxOpts::new().gap(14.0), |ui| {
                 for album in chunk {
-                    album_tile(ui, state, album, 176.0);
+                    album_tile(ui, state, album, 206.0);
                 }
             });
         }
@@ -85,9 +87,10 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         for chunk in artists.chunks(5) {
             ui.row(BoxOpts::new().gap(14.0), |ui| {
                 for artist in chunk {
-                    artist_tile(ui, state, artist, 146.0);
+                    artist_tile(ui, state, artist, 164.0);
                 }
             });
         }
     });
+});
 }

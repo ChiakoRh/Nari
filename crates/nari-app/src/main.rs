@@ -112,7 +112,7 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
     ui.row(
         BoxOpts::new()
             .height(Size::Px(92.0))
-            .pad_xy(20.0, 12.0)
+            .pad_xy(20.0, 8.0)
             .gap(14.0)
             .bg(Color::token(Token::Surface))
             .border(1.0, Color::token(Token::Border)),

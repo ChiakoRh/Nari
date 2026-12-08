@@ -152,7 +152,7 @@ pub fn rescan_file(db: &Database, path: &Path) -> Result<bool> {
 
 /// Bumped whenever parsing or tag extraction changes meaning, so an existing
 /// library is re-read instead of keeping rows from an older parser.
-const PARSE_VERSION: i64 = 4;
+const PARSE_VERSION: i64 = 5;
 
 fn scan_file(
     db: &Database,
@@ -332,6 +332,15 @@ fn scan_file(
             "INSERT OR IGNORE INTO album_songs (album_id, song_id, created_at) VALUES (?1, ?2, ?3)",
             params![album_id, song_id, now],
         )?;
+        // Album pages and tiles show the artist line; without this link the
+        // name is always blank even though the song has an artist.
+        for name in &artists {
+            let artist_id = ensure_named(db, "artists", name)?;
+            db.conn.execute(
+                "INSERT OR IGNORE INTO albums_artists (album_id, artist_id) VALUES (?1, ?2)",
+                params![album_id, artist_id],
+            )?;
+        }
     }
 
     Ok(true)
@@ -446,7 +455,7 @@ pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<Sc
         .query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let stale = version < PARSE_VERSION;
     // Repair references before reading files so a forced re-read can fill them.
-    sync_cover_cache(db)?;
+    let repair = sync_cover_cache(db)?;
 
     for entry in walkdir::WalkDir::new(root).follow_links(false) {
         let entry = entry?;
@@ -464,7 +473,10 @@ pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<Sc
         }
         let file_size = entry.metadata()?.len();
         seen.push(path.to_string_lossy().to_string());
-        if scan_file(db, path, folder_id, file_size, stale)? {
+        // A song whose artwork file vanished must be read again even when the
+        // audio itself is unchanged, or the cover stays missing for good.
+        let force = stale || repair.iter().any(|known| Path::new(known) == path);
+        if scan_file(db, path, folder_id, file_size, force)? {
             summary.updated += 1;
         } else {
             summary.unchanged += 1;
@@ -489,7 +501,7 @@ pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<Sc
     }
 
     prune_orphans(db)?;
-    sync_cover_cache(db)?;
+    let _ = sync_cover_cache(db)?;
     if stale {
         db.conn
             .execute_batch(&format!("PRAGMA user_version = {PARSE_VERSION}"))?;
@@ -524,29 +536,46 @@ fn prune_orphans(db: &Database) -> Result<()> {
 /// Keeps the cover cache consistent with the database.
 ///
 /// A referenced file that disappeared (cache cleared by hand, disk cleanup)
-/// is unlinked first, so the next scan extracts the art again instead of
-/// leaving a permanent hole. Unreferenced files are removed only when they are
-/// older than ten minutes, so a file just written by a concurrent scan is
-/// never deleted.
-fn sync_cover_cache(db: &Database) -> Result<()> {
+/// is unlinked and its song path returned, so the scan can extract the art
+/// again from the audio file instead of leaving a permanent hole. Unreferenced
+/// files are removed only when they are older than ten minutes, so a file just
+/// written by a concurrent scan is never deleted.
+fn sync_cover_cache(db: &Database) -> Result<Vec<String>> {
     let mut referenced: Vec<String> = Vec::new();
-    for (table, column) in [("songs", "cover_path"), ("artists", "image_path")] {
-        let paths: Vec<String> = {
-            let mut statement = db.conn.prepare(&format!(
-                "SELECT {column} FROM {table} WHERE {column} IS NOT NULL"
-            ))?;
-            let rows = statement.query_map([], |row| row.get(0))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        for path in paths {
-            if Path::new(&path).exists() {
-                referenced.push(path);
-            } else {
-                db.conn.execute(
-                    &format!("UPDATE {table} SET {column} = NULL WHERE {column} = ?1"),
-                    [&path],
-                )?;
-            }
+    let mut reparse: Vec<String> = Vec::new();
+    let covers: Vec<(String, String)> = {
+        let mut statement = db
+            .conn
+            .prepare("SELECT path, cover_path FROM songs WHERE cover_path IS NOT NULL")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (song_path, cover_path) in covers {
+        if Path::new(&cover_path).exists() {
+            referenced.push(cover_path);
+        } else {
+            db.conn.execute(
+                "UPDATE songs SET cover_path = NULL WHERE cover_path = ?1",
+                [&cover_path],
+            )?;
+            reparse.push(song_path);
+        }
+    }
+    let images: Vec<String> = {
+        let mut statement = db
+            .conn
+            .prepare("SELECT image_path FROM artists WHERE image_path IS NOT NULL")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for image_path in images {
+        if Path::new(&image_path).exists() {
+            referenced.push(image_path);
+        } else {
+            db.conn.execute(
+                "UPDATE artists SET image_path = NULL WHERE image_path = ?1",
+                [&image_path],
+            )?;
         }
     }
 
@@ -557,7 +586,7 @@ fn sync_cover_cache(db: &Database) -> Result<()> {
         .collect();
 
     let Ok(entries) = std::fs::read_dir(crate::paths::cover_cache_dir()) else {
-        return Ok(());
+        return Ok(reparse);
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
@@ -580,7 +609,7 @@ fn sync_cover_cache(db: &Database) -> Result<()> {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-    Ok(())
+    Ok(reparse)
 }
 
 /// Best-effort artist and title from a file name, for files whose tags cannot

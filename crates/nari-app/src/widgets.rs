@@ -14,7 +14,7 @@ use ryuko::{
 
 use crate::state::{Filter, Library, Page, Sort, SortField, State};
 
-pub const SONG_ROW_HEIGHT: f32 = 64.0;
+pub const SONG_ROW_HEIGHT: f32 = 68.0;
 
 pub fn shorten(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
@@ -232,7 +232,7 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
                 .hoverable(true)
                 .selected(playing_id == Some(song_id))
                 .width(Size::Fill)
-                .pad_xy(14.0, 6.0)
+                .pad_xy(16.0, 8.0)
                 .gap(12.0),
             |ui| {
                 ui.row(BoxOpts::new().width(Size::Fill).gap(12.0), |ui| {
@@ -244,13 +244,13 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
                     );
                     cover(ui, cover_tex, 36.0, 6.0);
                     ui.row(BoxOpts::new().width(Size::Grow(1.0)), |ui| {
-                        ui.text(&shorten(&title, 60));
+                        ui.text(&shorten(&title, 46));
                     });
                     ui.row(BoxOpts::new().width(Size::Px(170.0)), |ui| {
-                        ui.secondary(&shorten(&artists, 30));
+                        ui.secondary(&shorten(&artists, 22));
                     });
                     ui.row(BoxOpts::new().width(Size::Px(150.0)), |ui| {
-                        ui.secondary(&shorten(&album, 24));
+                        ui.secondary(&shorten(&album, 18));
                     });
                     ui.row(
                         BoxOpts::new().width(Size::Px(55.0)).height(Size::Px(28.0)),
@@ -353,7 +353,7 @@ pub fn album_tile(ui: &mut Ui, state: &mut State, album: &nari_core::ipc::Album,
             .id(format!("album-card-{}", album.id))
             .hoverable(true)
             .width(Size::Px(width))
-            .height(Size::Px(width + 66.0))
+            .height(Size::Px(width + 86.0))
             .pad(8.0)
             .gap(6.0),
         |ui| {
@@ -448,7 +448,7 @@ pub fn playlist_tile(
             .id(format!("playlist-card-{}", playlist.id))
             .hoverable(true)
             .width(Size::Px(width))
-            .height(Size::Px(width + 54.0))
+            .height(Size::Px(width + 74.0))
             .pad(8.0)
             .gap(6.0),
         |ui| {

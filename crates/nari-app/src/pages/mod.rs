@@ -20,8 +20,8 @@ pub fn frame<F: FnOnce(&mut Ui)>(ui: &mut Ui, f: F) {
         BoxOpts::new()
             .width(Size::Fill)
             .height(Size::Fill)
-            .pad_xy(24.0, 20.0)
-            .gap(10.0),
+            .pad_xy(28.0, 22.0)
+            .gap(12.0),
         f,
     );
 }
