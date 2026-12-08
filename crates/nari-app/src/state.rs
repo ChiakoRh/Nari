@@ -17,7 +17,21 @@ use nari_core::{
     settings::Settings,
     Database,
 };
-use ryuko::{Font, GridState, Texture};
+use ryuko::{Font, GridState, Texture, Ui};
+
+/// What a song row menu asked for. The widget reports the intent, `State`
+/// decides what it touches.
+pub enum RowAction {
+    Play,
+    PlayNext,
+    Queue,
+    Favorite,
+    Info,
+    Album,
+    Reparse,
+    Blacklist(bool),
+    AddToPlaylist,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -610,6 +624,66 @@ impl State {
         if let Some(entry) = self.library.songs.iter_mut().find(|s| s.id == song_id) {
             entry.is_favorite = value;
         }
+    }
+
+    /// What a row menu asked for. The song list reports the intent and this
+    /// decides what it touches, so the widget does not reach into the database.
+    pub fn apply_row_action(&mut self, ui: &mut Ui, action: RowAction, song_id: i64, ids: &[i64]) {
+        match action {
+            RowAction::Play => self.play_from(ids, song_id),
+            RowAction::PlayNext => {
+                if let Some(path) = self.song_path(song_id) {
+                    self.queue
+                        .play_next(nari_core::queue::QueueEntry { song_id, path });
+                    self.toast("Playing next");
+                }
+            }
+            RowAction::Queue => {
+                if let Some(path) = self.song_path(song_id) {
+                    self.queue
+                        .append(nari_core::queue::QueueEntry { song_id, path });
+                    self.toast("Added to queue");
+                }
+            }
+            RowAction::Favorite => self.toggle_favorite(song_id),
+            RowAction::Info => self.navigate(Page::SongInfo(song_id)),
+            RowAction::Album => {
+                let album = self
+                    .library
+                    .song(song_id)
+                    .and_then(|song| song.album.clone());
+                let album_id = album.and_then(|album| {
+                    self.library
+                        .albums
+                        .iter()
+                        .find(|entry| entry.title == album)
+                        .map(|entry| entry.id)
+                });
+                if let Some(album_id) = album_id {
+                    self.navigate(Page::AlbumInfo(album_id));
+                }
+            }
+            RowAction::Reparse => {
+                if let (Some(db), Some(path)) = (&self.db, self.song_path(song_id)) {
+                    let _ = nari_core::scan::rescan_file(db, std::path::Path::new(&path));
+                }
+                self.reload(ui);
+                self.toast("Song re-read");
+            }
+            RowAction::Blacklist(value) => {
+                if let Some(db) = &self.db {
+                    let _ = nari_core::library::set_song_blacklisted(db, song_id, value);
+                }
+                if let Some(entry) = self.library.songs.iter_mut().find(|s| s.id == song_id) {
+                    entry.is_blacklisted = value;
+                }
+            }
+            RowAction::AddToPlaylist => self.toast("Playlists page: create one first"),
+        }
+    }
+
+    fn song_path(&self, song_id: i64) -> Option<String> {
+        self.library.song(song_id).map(|song| song.path.clone())
     }
 
     pub fn play_album(&mut self, album_id: i64) {

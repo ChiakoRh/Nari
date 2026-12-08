@@ -12,7 +12,7 @@ use ryuko::{
     GridOpts, GridState, ImageOpts, MenuItemOpts, SelectOpts, Size, TextAlign, Texture, Token, Ui,
 };
 
-use crate::state::{Filter, Library, Page, Sort, SortField, State};
+use crate::state::{Filter, Library, Page, RowAction, Sort, SortField, State};
 
 pub const SONG_ROW_HEIGHT: f32 = 68.0;
 
@@ -130,20 +130,6 @@ pub fn heart(ui: &mut Ui, active: bool) -> bool {
                 "Favorite"
             }),
     )
-}
-
-/// What a row menu or a double click asked for, applied after the menu closes
-/// so the borrow of the song is already gone.
-enum RowAction {
-    Play,
-    PlayNext,
-    Queue,
-    Favorite,
-    Info,
-    Album,
-    Reparse,
-    Blacklist(bool),
-    AddToPlaylist,
 }
 
 fn row_menu(ui: &mut Ui, id: &str, song: &Song) -> Option<RowAction> {
@@ -268,68 +254,8 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
                 .song(song_id)
                 .cloned()
                 .and_then(|song| row_menu(ui, &format!("song-menu-{song_id}"), &song));
-
-            match action {
-                Some(RowAction::Play) => state.play_from(ids, song_id),
-                Some(RowAction::PlayNext) => {
-                    if let Some(song) = state.library.song(song_id) {
-                        let entry = nari_core::queue::QueueEntry {
-                            song_id,
-                            path: song.path.clone(),
-                        };
-                        state.queue.play_next(entry);
-                        state.toast("Playing next");
-                    }
-                }
-                Some(RowAction::Queue) => {
-                    if let Some(song) = state.library.song(song_id) {
-                        let entry = nari_core::queue::QueueEntry {
-                            song_id,
-                            path: song.path.clone(),
-                        };
-                        state.queue.append(entry);
-                        state.toast("Added to queue");
-                    }
-                }
-                Some(RowAction::Favorite) => state.toggle_favorite(song_id),
-                Some(RowAction::Info) => state.navigate(Page::SongInfo(song_id)),
-                Some(RowAction::Album) => {
-                    let album = state
-                        .library
-                        .song(song_id)
-                        .and_then(|song| song.album.clone());
-                    if let Some(album) = album {
-                        if let Some(found) = state
-                            .library
-                            .albums
-                            .iter()
-                            .find(|entry| entry.title == album)
-                        {
-                            let album_id = found.id;
-                            state.navigate(Page::AlbumInfo(album_id));
-                        }
-                    }
-                }
-                Some(RowAction::Reparse) => {
-                    if let Some(db) = &state.db {
-                        if let Some(song) = state.library.song(song_id) {
-                            let path = song.path.clone();
-                            let _ = nari_core::scan::rescan_file(db, std::path::Path::new(&path));
-                        }
-                    }
-                    state.reload(ui);
-                    state.toast("Song re-read");
-                }
-                Some(RowAction::Blacklist(value)) => {
-                    if let Some(db) = &state.db {
-                        let _ = nari_core::library::set_song_blacklisted(db, song_id, value);
-                    }
-                    if let Some(entry) = state.library.songs.iter_mut().find(|s| s.id == song_id) {
-                        entry.is_blacklisted = value;
-                    }
-                }
-                Some(RowAction::AddToPlaylist) => state.toast("Playlists page: create one first"),
-                None => {}
+            if let Some(action) = action {
+                state.apply_row_action(ui, action, song_id, ids);
             }
 
             if clicked_row {
