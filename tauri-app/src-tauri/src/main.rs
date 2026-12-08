@@ -185,6 +185,14 @@ fn main() {
                 let handle = window.app_handle().clone();
                 window.on_window_event(move |event| {
                     let name = match event {
+                        // The hidden mini-player window would otherwise keep the
+                        // process alive after the main window closes, and libmpv
+                        // would keep playing with no window on screen.
+                        tauri::WindowEvent::CloseRequested { .. } => {
+                            shutdown_player(&handle);
+                            handle.exit(0);
+                            return;
+                        }
                         tauri::WindowEvent::Focused(true) => "app/focused",
                         tauri::WindowEvent::Focused(false) => "app/blurred",
                         _ => return,
@@ -194,6 +202,24 @@ fn main() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Nari");
+        .build(tauri::generate_context!())
+        .expect("error while building Nari")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                shutdown_player(app);
+            }
+        });
+}
+
+/// Stops libmpv before the process goes away. Dropping the player alone is not
+/// enough: the audio thread outlives the window while the event loop is still
+/// draining.
+fn shutdown_player(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let player = state.player.lock().ok().and_then(|mut guard| guard.take());
+    if let Some(player) = player {
+        let _ = player.stop();
+    }
 }

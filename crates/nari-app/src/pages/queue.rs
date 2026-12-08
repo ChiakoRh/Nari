@@ -6,14 +6,44 @@ use ryuko::{icons, BoxOpts, ButtonOpts, CardOpts, Size, Ui};
 
 use crate::pages::frame;
 use crate::state::State;
-use crate::widgets::{count_label, empty, page_header, shorten};
+use crate::widgets::{clock, count_label, cover, empty, shorten};
 
 pub fn page(ui: &mut Ui, state: &mut State) {
     frame(ui, |ui| {
         let entries = state.queue.entries().to_vec();
-        page_header(ui, "Queue", &count_label(entries.len(), "song", "songs"));
+        let position = state.queue.position();
 
-        ui.row(BoxOpts::new().gap(8.0), |ui| {
+        // Duration comes from the library because queue entries only carry the
+        // path and id; one pass over the entries is cheaper than a lookup per
+        // frame when the list scrolls.
+        let mut total = 0.0;
+        let mut remaining = 0.0;
+        for (index, entry) in entries.iter().enumerate() {
+            let seconds = state
+                .library
+                .song(entry.song_id)
+                .map(|song| song.duration_secs)
+                .unwrap_or(0.0);
+            total += seconds;
+            if index >= position {
+                remaining += seconds;
+            }
+        }
+
+        let subtitle = if entries.is_empty() {
+            count_label(0, "song", "songs")
+        } else {
+            format!(
+                "{} • {} ({} remaining)",
+                count_label(entries.len(), "song", "songs"),
+                clock(total),
+                clock(remaining)
+            )
+        };
+
+        ui.row(BoxOpts::new().width(Size::Fill).gap(12.0), |ui| {
+            ui.heading("Queue", 1);
+            ui.spacer();
             if ui.button("Shuffle", ButtonOpts::new().icon(icons::SHUFFLE)) {
                 state.queue.shuffle();
                 state.apply_queue();
@@ -37,24 +67,53 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             return;
         }
 
+        let info_song = state
+            .library
+            .song(entries[position.min(entries.len() - 1)].song_id)
+            .cloned();
+        let info_cover = info_song.as_ref().and_then(|song| state.cover(song));
+        let info_title = info_song
+            .as_ref()
+            .and_then(|song| song.album.clone())
+            .unwrap_or_else(|| "Play queue".to_string());
+
+        ui.row(
+            BoxOpts::new().width(Size::Fill).gap(14.0).pad_xy(0.0, 6.0),
+            |ui| {
+                cover(ui, info_cover, 72.0, 8.0);
+                ui.column(BoxOpts::new().gap(1.0), |ui| {
+                    ui.muted("QUEUE");
+                    ui.heading(&shorten(&info_title, 50), 2);
+                    ui.secondary(&subtitle);
+                });
+            },
+        );
+
         let current = state.queue.position();
         let mut move_up: Option<usize> = None;
         let mut move_down: Option<usize> = None;
         let mut remove: Option<usize> = None;
         let mut play: Option<usize> = None;
 
-        ui.scroll(ryuko::ScrollOpts::new().height(Size::Fill).gap(6.0), |ui| {
+        ui.scroll(ryuko::ScrollOpts::new().height(Size::Fill).gap(4.0), |ui| {
             for (index, entry) in entries.iter().enumerate() {
-                let (title, artist) = match state.library.song(entry.song_id) {
-                    Some(song) => (song.title.clone(), song.artists.join(", ")),
+                let song = state.library.song(entry.song_id);
+                let (title, artist, duration) = match song {
+                    Some(song) => (
+                        song.title.clone(),
+                        song.artists.join(", "),
+                        song.duration_secs,
+                    ),
                     None => (
                         std::path::Path::new(&entry.path)
                             .file_stem()
                             .map(|name| name.to_string_lossy().to_string())
                             .unwrap_or_else(|| entry.path.clone()),
                         String::new(),
+                        0.0,
                     ),
                 };
+                let texture = song.and_then(|song| state.cover(song));
                 let playing = index == current;
 
                 let clicked = ui.card(
@@ -63,12 +122,12 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                         .hoverable(true)
                         .selected(playing)
                         .width(Size::Fill)
-                        .pad_xy(12.0, 6.0)
+                        .pad_xy(10.0, 4.0)
                         .gap(10.0),
                     |ui| {
                         ui.row(BoxOpts::new().width(Size::Fill).gap(10.0), |ui| {
                             ui.row(
-                                BoxOpts::new().width(Size::Px(28.0)).height(Size::Px(28.0)),
+                                BoxOpts::new().width(Size::Px(24.0)).height(Size::Px(24.0)),
                                 |ui| {
                                     if playing {
                                         ui.icon(
@@ -81,11 +140,13 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                                     }
                                 },
                             );
-                            ui.row(BoxOpts::new().width(Size::Grow(1.0)), |ui| {
-                                ui.text(&shorten(&title, 50));
+                            cover(ui, texture, 36.0, 4.0);
+                            ui.column(BoxOpts::new().width(Size::Grow(1.0)).gap(1.0), |ui| {
+                                ui.text(&shorten(&title, 46));
+                                ui.muted(&shorten(&artist, 36));
                             });
-                            ui.row(BoxOpts::new().width(Size::Px(200.0)), |ui| {
-                                ui.secondary(&shorten(&artist, 30));
+                            ui.row(BoxOpts::new().width(Size::Px(52.0)), |ui| {
+                                ui.secondary(&clock(duration));
                             });
                             if ui.icon_button(icons::ARROW_UP, ButtonOpts::new().tooltip("Move up"))
                             {

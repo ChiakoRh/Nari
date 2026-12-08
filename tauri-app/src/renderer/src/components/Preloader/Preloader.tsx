@@ -1,7 +1,7 @@
 // import { useEffect } from 'react';
 // import { router } from '@renderer/index';
 
-import AppIcon from '../../assets/images/webp/logo_light_mode.webp';
+import AppIcon from '../../assets/images/webp/nari_logo.png';
 import Img from '../Img';
 
 // const contentLoadStart = window.performance.now();

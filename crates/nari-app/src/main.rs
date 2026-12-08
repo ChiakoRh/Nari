@@ -356,23 +356,33 @@ fn parse_page(name: &str) -> Option<Page> {
 /// queue and now-playing pages can be captured without clicking. It never
 /// touches the audio decoder.
 fn demo_queue(state: &mut State) {
-    if state.frame != 2 || state.library.songs.is_empty() || !state.queue.entries().is_empty() {
+    if std::env::var("NARI_DEMO").is_err() || state.library.songs.is_empty() {
         return;
     }
-    if std::env::var("NARI_DEMO").is_err() {
-        return;
+    if state.queue.entries().is_empty() {
+        let entries: Vec<nari_core::queue::QueueEntry> = state
+            .library
+            .songs
+            .iter()
+            .take(12)
+            .map(|song| nari_core::queue::QueueEntry {
+                song_id: song.id,
+                path: song.path.clone(),
+            })
+            .collect();
+        state.queue.load(entries, 0);
     }
-    let entries: Vec<nari_core::queue::QueueEntry> = state
-        .library
-        .songs
-        .iter()
-        .take(12)
-        .map(|song| nari_core::queue::QueueEntry {
-            song_id: song.id,
-            path: song.path.clone(),
-        })
-        .collect();
-    state.queue.load(entries, 0);
+    // The pages read the track from the player status, which the demo never
+    // starts, so point them at the current entry after every status sync.
+    if state.now_path.is_none() {
+        state.now_path = state.queue.current().map(|entry| entry.path.clone());
+        state.duration = state
+            .queue
+            .current()
+            .and_then(|entry| state.library.song(entry.song_id))
+            .map(|song| song.duration_secs)
+            .unwrap_or(0.0);
+    }
 }
 
 fn main() {
