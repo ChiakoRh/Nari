@@ -21,16 +21,6 @@
         "decorations": false,
         "transparent": false,
         "center": true
-      },
-      {
-        "label": "mini-player",
-        "title": "Nari",
-        "url": "index.html#/mini-player",
-        "width": 400,
-        "height": 92,
-        "resizable": false,
-        "decorations": false,
-        "visible": false
       }
     ],
     "security": {

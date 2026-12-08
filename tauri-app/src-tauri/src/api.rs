@@ -8,7 +8,8 @@ use std::path::Path;
 
 use nari_core::{library, paths, queries, scan, settings, stats};
 use nari_ipc::Song;
-use serde_json::{json, Map, Value};use tauri::{AppHandle, Emitter, Manager, State};
+use serde_json::{json, Map, Value};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::convert::{self, Maps};
 use crate::AppState;
@@ -18,6 +19,37 @@ fn text(args: &[Value], index: usize) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string()
+}
+
+/// The mini player is built on first use. Loading it with the main window
+/// costs a second webview and a second React tree, which this machine cannot
+/// afford while the main UI is running.
+fn mini_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(window) = app.get_webview_window("mini-player") {
+        return Some(window);
+    }
+    let window = tauri::WebviewWindowBuilder::new(
+        app,
+        "mini-player",
+        tauri::WebviewUrl::App("index.html#/mini-player".into()),
+    )
+    .title("Nari")
+    .inner_size(400.0, 92.0)
+    .resizable(false)
+    .decorations(false)
+    .visible(false)
+    .build()
+    .ok()?;
+    // The main window is hidden while the mini player is up, so closing the
+    // mini player has to end the process the same way closing main does.
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { .. } = event {
+            crate::shutdown_player(&handle);
+            handle.exit(0);
+        }
+    });
+    Some(window)
 }
 
 fn number(args: &[Value], index: usize) -> i64 {
@@ -83,9 +115,8 @@ fn disk_space(path: &Path) -> (u64, u64) {
     wide.push(0);
     let mut free = 0u64;
     let mut total = 0u64;
-    let ok = unsafe {
-        GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, std::ptr::null_mut())
-    };
+    let ok =
+        unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
     if ok == 0 {
         (0, 0)
     } else {
@@ -213,10 +244,7 @@ fn sorted_songs(mut songs: Vec<Song>, sort_type: &str, maps: &Maps) -> Vec<Song>
 }
 
 fn songs_json(songs: &[Song], maps: &Maps) -> Vec<Value> {
-    songs
-        .iter()
-        .map(|song| convert::song(song, maps))
-        .collect()
+    songs.iter().map(|song| convert::song(song, maps)).collect()
 }
 
 pub(crate) fn settings_json(settings: &settings::Settings) -> Value {
@@ -387,16 +415,21 @@ pub fn api_call(
         }
         "app/changePlayerType" => {
             let kind = text(&args, 0);
-            if let (Some(main), Some(mini)) = (
-                app.get_webview_window("main"),
-                app.get_webview_window("mini-player"),
-            ) {
-                if kind == "mini" {
-                    let _ = main.hide();
+            let mini = mini_window(&app);
+            if kind == "mini" {
+                if let Some(mini) = mini {
+                    if let Some(main) = app.get_webview_window("main") {
+                        let _ = main.hide();
+                    }
                     let _ = mini.show();
-                } else {
+                }
+            } else {
+                if let Some(mini) = mini {
                     let _ = mini.hide();
+                }
+                if let Some(main) = app.get_webview_window("main") {
                     let _ = main.show();
+                    let _ = main.set_focus();
                 }
             }
             Value::Null
@@ -445,8 +478,14 @@ pub fn api_call(
         }
         "app/saveUserData" => {
             let mut payload = Map::new();
-            payload.insert("dataType".to_string(), args.first().cloned().unwrap_or(Value::Null));
-            payload.insert("data".to_string(), args.get(1).cloned().unwrap_or(Value::Null));
+            payload.insert(
+                "dataType".to_string(),
+                args.first().cloned().unwrap_or(Value::Null),
+            );
+            payload.insert(
+                "data".to_string(),
+                args.get(1).cloned().unwrap_or(Value::Null),
+            );
             crate::ui_state::save_patch(&from_js(args.get(1))).map_err(error)?;
             Value::Null
         }
@@ -723,9 +762,7 @@ pub fn api_call(
             if let Some(list) = args.first().and_then(Value::as_array) {
                 for path in list.iter().filter_map(Value::as_str) {
                     let _ = std::fs::remove_file(path);
-                    let _ = db
-                        .conn
-                        .execute("DELETE FROM songs WHERE path = ?1", [path]);
+                    let _ = db.conn.execute("DELETE FROM songs WHERE path = ?1", [path]);
                 }
             }
             Value::Null
@@ -818,9 +855,9 @@ pub fn api_call(
                 .collect();
             json!(items)
         }
-        "app/blacklistFolders" | "app/restoreBlacklistedFolders" | "app/toggleBlacklistedFolders" => {
-            Value::Null
-        }
+        "app/blacklistFolders"
+        | "app/restoreBlacklistedFolders"
+        | "app/toggleBlacklistedFolders" => Value::Null,
         "app/removeAMusicFolder" => {
             let path = text(&args, 0);
             if let Some(folder) = queries::all_folders(&db)
@@ -836,11 +873,8 @@ pub fn api_call(
             let path = text(&args, 0);
             if !path.is_empty() {
                 let id = queries::add_folder(&db, &path).map_err(error)?;
-                let _ = scan::scan_folder(
-                    &db,
-                    Path::new(&path),
-                    nari_core::DEFAULT_MUSIC_EXTENSIONS,
-                );
+                let _ =
+                    scan::scan_folder(&db, Path::new(&path), nari_core::DEFAULT_MUSIC_EXTENSIONS);
                 let _ = id;
             }
             Value::Null
@@ -922,9 +956,9 @@ pub fn api_call(
                 .map(|list| {
                     list.iter()
                         .filter_map(|value| {
-                            value.as_i64().or_else(|| {
-                                value.as_str().and_then(|text| text.parse().ok())
-                            })
+                            value
+                                .as_i64()
+                                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
                         })
                         .collect()
                 })

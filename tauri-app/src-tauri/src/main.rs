@@ -10,8 +10,8 @@ mod ui_state;
 
 use std::sync::Mutex;
 
-use nari_core::{paths, queries, settings::Settings, Database};
 use nari_core::player::Player;
+use nari_core::{paths, queries, settings::Settings, Database};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -51,10 +51,7 @@ fn player_load(
         if guard.is_none() {
             let player = Player::new().map_err(|error| error.to_string())?;
             let settings = state.settings.lock().map_err(|error| error.to_string())?;
-            let volume = *state
-                .volume
-                .lock()
-                .map_err(|error| error.to_string())?;
+            let volume = *state.volume.lock().map_err(|error| error.to_string())?;
             let _ = player.set_volume(volume * 100.0);
             let gains: Vec<f64> = settings
                 .equalizer
@@ -121,7 +118,12 @@ fn player_set_equalizer(state: State<'_, AppState>, gains: Vec<f64>) -> Result<(
         settings.equalizer.bands[index] = *gain as f32;
     }
     settings.equalizer.enabled = gains.iter().any(|gain| *gain != 0.0);
-    if let Some(player) = state.player.lock().map_err(|error| error.to_string())?.as_ref() {
+    if let Some(player) = state
+        .player
+        .lock()
+        .map_err(|error| error.to_string())?
+        .as_ref()
+    {
         player
             .set_equalizer(&gains)
             .map_err(|error| error.to_string())?;
@@ -185,9 +187,9 @@ fn main() {
                 let handle = window.app_handle().clone();
                 window.on_window_event(move |event| {
                     let name = match event {
-                        // The hidden mini-player window would otherwise keep the
-                        // process alive after the main window closes, and libmpv
-                        // would keep playing with no window on screen.
+                        // Closing a window must end the process: with only a
+                        // window hidden, libmpv would keep playing with nothing
+                        // on screen.
                         tauri::WindowEvent::CloseRequested { .. } => {
                             shutdown_player(&handle);
                             handle.exit(0);
@@ -214,7 +216,7 @@ fn main() {
 /// Stops libmpv before the process goes away. Dropping the player alone is not
 /// enough: the audio thread outlives the window while the event loop is still
 /// draining.
-fn shutdown_player(app: &AppHandle) {
+pub(crate) fn shutdown_player(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
