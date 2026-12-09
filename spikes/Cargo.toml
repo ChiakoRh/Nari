@@ -18,6 +18,14 @@ path = "src/bin/grid.rs"
 name = "spike_mpv"
 path = "src/bin/mpv.rs"
 
+[[bin]]
+name = "spike_audio"
+path = "src/bin/audio.rs"
+
 [dependencies]
 ryuko = { workspace = true }
 libmpv2 = { workspace = true }
+
+[[bin]]
+name = "spike_path"
+path = "src/bin/path.rs"

@@ -1,0 +1,7 @@
+Poppins is licensed under the SIL Open Font License 1.1
+(https://openfontlicense.org). The two files here were converted from the
+WOFF2 subset that ships with the Tauri renderer
+(`tauri-app/src/renderer/src/assets/fonts`) so CUI can load them as TTF.
+
+Poppins-Regular.ttf     Poppins Regular
+Poppins-SemiBold.ttf    Poppins SemiBold

@@ -465,8 +465,13 @@ fn main() {
         }
     }
     let mut app = App::new(AppDesc::new("Nari").size(1180, 760));
+    let trace = std::env::var("NARI_TRACE").is_ok();
+    let mut frames = 0u32;
+    let mut started = std::time::Instant::now();
+    let mut worst = std::time::Duration::ZERO;
 
     while app.frame(|ui| {
+        let frame_start = std::time::Instant::now();
         state.frame += 1;
         theme::load_fonts(ui, &mut state);
         state.load(ui);
@@ -481,6 +486,14 @@ fn main() {
         }
         state.poll_jobs(ui);
         demo_queue(&mut state);
+        // Debug aid: `NARI_PLAY=1` starts the first library song, so playback
+        // cost can be measured without a click.
+        if std::env::var("NARI_PLAY").is_ok() && state.frame == 4 && !state.playing {
+            if let Some(id) = state.library.songs.first().map(|song| song.id) {
+                let ids: Vec<i64> = state.library.songs.iter().map(|song| song.id).collect();
+                state.play_from(&ids, id);
+            }
+        }
         // Theme debugging: `NARI_ACCENT=#f18c11` pins the palette to one colour.
         if let Ok(hex) = std::env::var("NARI_ACCENT") {
             state.accent = theme::parse_hex(&hex);
@@ -520,5 +533,21 @@ fn main() {
         );
         toasts(ui, &mut state);
         overlays(ui, &mut state);
+        // Debug aid: `NARI_TRACE=1` logs the frame rate, so playback cost can be
+        // compared against idle without a profiler.
+        if trace {
+            frames += 1;
+            let dt = frame_start.elapsed();
+            worst = worst.max(dt);
+            if started.elapsed() >= std::time::Duration::from_secs(1) {
+                log::info!(
+                    "{frames} frames, worst frame {:.0} ms",
+                    worst.as_secs_f64() * 1000.0
+                );
+                frames = 0;
+                worst = std::time::Duration::ZERO;
+                started = std::time::Instant::now();
+            }
+        }
     }) {}
 }

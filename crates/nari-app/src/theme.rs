@@ -164,48 +164,48 @@ pub fn apply_accent(
     let (hue, _, _) = rgb_to_hsl((red, green, blue));
     let dark = mode == ThemeMode::Dark;
     let saturation = variant.saturation;
-    let surface_saturation = variant.tint * 0.30;
+    // Nora leaves the page background alone and only converts the cover into a
+    // near-neutral surface: LightVibrant's hue with saturation forced down to
+    // 0.05. The colour lives in the accent, not in the background.
+    let tint = 0.05;
+    let neutral_hue = if dark { 228.0 } else { 212.0 };
 
-    // A tinted background is what makes the player feel like it belongs to the
-    // song, but it has to stay a background: the dark levels never go above
-    // 0.13 lightness, so a pale cover cannot wash the interface out.
     let background = if dark {
-        hsl(hue, surface_saturation, 0.115)
+        hsl(neutral_hue, 0.07, 0.14)
     } else {
-        hsl(hue, surface_saturation * 0.6, 0.975)
+        hsl(neutral_hue, 0.0, 1.0)
     };
     let surface = if dark {
-        hsl(hue, surface_saturation, 0.150)
+        hsl(hue, tint, 0.20)
     } else {
-        hsl(hue, surface_saturation * 0.7, 0.945)
+        hsl(hue, saturation.min(0.25), 0.94)
     };
     let surface_raised = if dark {
-        hsl(hue, surface_saturation, 0.190)
+        hsl(hue, tint, 0.24)
     } else {
-        hsl(hue, surface_saturation * 0.7, 0.905)
+        hsl(hue, saturation.min(0.30), 0.90)
     };
     let surface_muted = if dark {
-        hsl(hue, surface_saturation * 0.8, 0.128)
+        hsl(hue, tint, 0.17)
     } else {
-        hsl(hue, surface_saturation * 0.6, 0.925)
+        hsl(hue, saturation.min(0.20), 0.96)
     };
 
-    // Text is derived from the mode, not from the cover, so it cannot fall
-    // below readable contrast on a bright or a dark accent.
+    // Text is not themed either: near-white on dark, near-black on light.
     let foreground = if dark {
-        hsl(hue, 0.05, 0.96)
+        hsl(neutral_hue, 0.02, 0.97)
     } else {
-        hsl(hue, 0.10, 0.12)
+        hsl(neutral_hue, 0.05, 0.08)
     };
     let text_secondary = if dark {
-        hsl(hue, 0.07, 0.72)
+        hsl(neutral_hue, 0.03, 0.72)
     } else {
-        hsl(hue, 0.08, 0.36)
+        hsl(neutral_hue, 0.05, 0.36)
     };
     let text_muted = if dark {
-        hsl(hue, 0.06, 0.54)
+        hsl(neutral_hue, 0.03, 0.54)
     } else {
-        hsl(hue, 0.07, 0.50)
+        hsl(neutral_hue, 0.04, 0.50)
     };
 
     let accent_color = {
@@ -213,9 +213,9 @@ pub fn apply_accent(
         // The accent sits on the surface, so dark modes need it lighter than
         // the cover itself and light modes need it darker.
         light = if dark {
-            light.max(0.52)
+            light.max(0.60)
         } else {
-            light.min(0.55)
+            light.min(0.42)
         };
         hsl(hue, saturation, light)
     };
@@ -233,25 +233,25 @@ pub fn apply_accent(
         (
             Token::Border,
             if dark {
-                hsl(hue, surface_saturation * 0.7, 0.26)
+                hsl(hue, tint, 0.26)
             } else {
-                hsl(hue, surface_saturation * 0.5, 0.84)
+                hsl(hue, tint, 0.84)
             },
         ),
         (
             Token::BorderSubtle,
             if dark {
-                hsl(hue, surface_saturation * 0.6, 0.19)
+                hsl(hue, tint, 0.19)
             } else {
-                hsl(hue, surface_saturation * 0.5, 0.89)
+                hsl(hue, tint, 0.89)
             },
         ),
         (
             Token::BorderStrong,
             if dark {
-                hsl(hue, surface_saturation * 0.7, 0.34)
+                hsl(hue, tint, 0.34)
             } else {
-                hsl(hue, surface_saturation * 0.5, 0.75)
+                hsl(hue, tint, 0.75)
             },
         ),
         (Token::Accent, accent_color),
@@ -277,17 +277,17 @@ pub fn apply_accent(
         (
             Token::ControlTrack,
             if dark {
-                hsl(hue, surface_saturation * 0.6, 0.24)
+                hsl(hue, tint, 0.25)
             } else {
-                hsl(hue, surface_saturation * 0.5, 0.86)
+                hsl(hue, tint, 0.86)
             },
         ),
         (
             Token::ControlTrackHover,
             if dark {
-                hsl(hue, surface_saturation * 0.6, 0.30)
+                hsl(hue, tint, 0.31)
             } else {
-                hsl(hue, surface_saturation * 0.5, 0.80)
+                hsl(hue, tint, 0.80)
             },
         ),
         (Token::ControlThumb, foreground),
@@ -368,36 +368,94 @@ pub fn theme_mode(choice: ryuko::ThemeChoice) -> ThemeMode {
 }
 
 /// CUI's embedded fonts cover Latin only. The katakana mark and Japanese
-/// library entries need a Gothic face, so load one from the platform.
+/// library entries need a CJK face behind the Latin one, so the body font is a
+/// Latin sans with a Gothic font registered as its fallback. Yu Gothic alone
+/// was the body font until it turned out to draw `\` as the Japanese yen
+/// stroke, which mangled every Windows path in the settings page.
 pub fn load_fonts(ui: &mut Ui, state: &mut crate::state::State) {
     if state.fonts_ready {
         return;
     }
     state.fonts_ready = true;
 
-    let gothic = [
-        "C:\\Windows\\Fonts\\YuGothR.ttc",
-        "C:\\Windows\\Fonts\\msgothic.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-    ];
-    for path in gothic {
-        let font = ui.load_font_file(path);
-        if !font.is_none() {
-            ui.set_font_role(FontRole::Body, font);
-            ui.set_font_role(FontRole::Medium, font);
-            state.body_font = Some(font);
-            break;
+    // Nora's own face. `cargo run` has the workspace root as its working
+    // directory, the shipped binary has the fonts next to itself.
+    let bundled = |name: &str| -> Option<String> {
+        let beside_exe = std::env::current_exe().ok().and_then(|exe| {
+            exe.parent()
+                .map(|dir| dir.join("resources/fonts").join(name))
+        });
+        let from_workdir = std::path::PathBuf::from("resources/fonts").join(name);
+        for candidate in beside_exe.into_iter().chain(std::iter::once(from_workdir)) {
+            if candidate.exists() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
         }
+        None
+    };
+
+    // (regular, bold, CJK fallback). The bundled pair wins when it is there.
+    let mut candidates: Vec<(String, String, &str)> = Vec::new();
+    if let (Some(regular), Some(bold)) = (
+        bundled("Poppins-Regular.ttf"),
+        bundled("Poppins-SemiBold.ttf"),
+    ) {
+        candidates.push((regular, bold, "C:\\Windows\\Fonts\\YuGothR.ttc"));
+    }
+    candidates.extend([
+        (
+            "C:\\Windows\\Fonts\\segoeui.ttf".to_string(),
+            "C:\\Windows\\Fonts\\segoeuib.ttf".to_string(),
+            "C:\\Windows\\Fonts\\YuGothR.ttc",
+        ),
+        (
+            "/System/Library/Fonts/Helvetica.ttc".to_string(),
+            "/System/Library/Fonts/Helvetica.ttc".to_string(),
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        ),
+        (
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf".to_string(),
+            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf".to_string(),
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        ),
+    ]);
+    for (regular, bold, cjk) in &candidates {
+        let font = ui.load_font_file(regular);
+        if font.is_none() {
+            continue;
+        }
+        let medium = ui.load_font_file(bold);
+        let cjk = ui.load_font_file(cjk);
+        if !cjk.is_none() {
+            ui.add_font_fallback(font, cjk);
+            if !medium.is_none() {
+                ui.add_font_fallback(medium, cjk);
+            }
+        }
+        ui.set_font_role(FontRole::Body, font);
+        ui.set_font_role(
+            FontRole::Medium,
+            if medium.is_none() { font } else { medium },
+        );
+        state.body_font = Some(font);
+        state.cjk_font = if cjk.is_none() { None } else { Some(cjk) };
+        break;
     }
 
-    let display = [
-        "resources/fonts/ShipporiMincho-Medium.ttf",
-        "C:\\Windows\\Fonts\\YuGothB.ttc",
-    ];
-    for path in display {
+    let display: Vec<String> = [
+        bundled("ShipporiMincho-Medium.ttf"),
+        Some("C:\\Windows\\Fonts\\YuGothB.ttc".to_string()),
+        Some("/System/Library/Fonts/Hiragino Sans GB.ttc".to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    for path in &display {
         let font = ui.load_font_file(path);
         if !font.is_none() {
+            if let Some(cjk) = state.cjk_font {
+                ui.add_font_fallback(font, cjk);
+            }
             ui.set_font_role(FontRole::Display, font);
             state.display_font = Some(font);
             break;

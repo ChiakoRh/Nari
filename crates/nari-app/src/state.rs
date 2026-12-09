@@ -305,6 +305,8 @@ pub struct State {
     pub fonts_ready: bool,
     pub body_font: Option<Font>,
     pub display_font: Option<Font>,
+    /// The CJK face behind the body font; None when the platform has none.
+    pub cjk_font: Option<Font>,
 
     pub search: ryuko::TextBuffer,
     pub search_tab: i32,
@@ -361,6 +363,7 @@ impl Default for State {
             fonts_ready: false,
             body_font: None,
             display_font: None,
+            cjk_font: None,
             search: ryuko::TextBuffer::new(""),
             search_tab: 0,
             settings_tab: 0,
