@@ -52,3 +52,7 @@ Thumbs.db
 
 # Nora's changelog, kept locally for reference only
 /CHANGELOG.md
+
+# Tauri experiments, kept on disk only
+/tauri-app
+/tauri-spike

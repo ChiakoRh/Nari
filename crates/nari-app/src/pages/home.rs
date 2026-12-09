@@ -3,7 +3,7 @@
 //! Home: shortcuts, quick picks as compact rows, then albums and artists.
 
 use nari_core::ipc::{Album, Song};
-use ryuko::{icons, BadgeOpts, BoxOpts, CardOpts, Color, ScrollOpts, Size, Ui};
+use ryuko::{icons, BadgeOpts, BoxOpts, CardOpts, Color, ScrollOpts, Size, Token, Ui};
 
 use crate::pages::frame;
 use crate::state::{Page, State};
@@ -153,7 +153,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                     icons::HEART,
                     "Favorites",
                     &format!("{favorites} songs you loved"),
-                    Color::rgb(236, 90, 150),
+                    Color::token(Token::AccentStrong),
                 );
                 let history = state.library.recent.len();
                 special_card(
@@ -163,7 +163,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                     icons::HISTORY,
                     "History",
                     &format!("{history} recently played"),
-                    Color::rgb(84, 140, 240),
+                    Color::token(Token::Accent),
                 );
             });
 

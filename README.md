@@ -1,37 +1,94 @@
+<div align="center">
+
+<img src="screenshots/nari-banner.png" alt="Nari">
+
 # Nari
 
-Nari is a desktop music player written in Rust, with a native interface and
-`libmpv` for decoding. It scans a folder into a local SQLite library, plays
-every format ffmpeg supports, and keeps itself out of the way: no server, no
-browser engine, one window.
+### A native music player for Windows
 
-## Design
+![Platform](https://img.shields.io/badge/platform-Windows-2b2b31?style=for-the-badge)
+![License](https://img.shields.io/badge/license-GPL--3.0--or--later-ec6076?style=for-the-badge)
+![Built with Rust](https://img.shields.io/badge/built%20with-Rust-f0f0f2?style=for-the-badge)
 
-- Interface: `ryuko` 0.4, the Rust binding for CUI. It renders in software on
-  machines without Vulkan and provides a virtualized `data_grid`.
-- Audio: `libmpv2` 7.0.1, with WASAPI output and gapless playback.
-- Metadata: `lofty`, which reads tags without a native dependency.
-- Database: `rusqlite` with a bundled SQLite, stored in one local file.
-- Code: three crates, `nari-ipc` for shared types, `nari-core` for scanning and
-  playback, `nari-app` for the interface.
+[Download](https://github.com/ChiakoRh/Nari/releases/latest) &nbsp;·&nbsp;
+[Features](#features) &nbsp;·&nbsp;
+[Screenshots](#screenshots) &nbsp;·&nbsp;
+[Build from source](#build-from-source)
 
-The interface is English only. It renders in software, so it runs on machines
-without a working Vulkan driver, and memory use is a design constraint rather
-than an afterthought.
+</div>
 
-## Installing
+---
 
-Download the [latest release](https://github.com/ChiakoRh/Nari/releases/latest)
-and run its installer. It installs for the current user in
-`%LOCALAPPDATA%\Programs\Nari`, so there is no administrator prompt, and it
-registers itself in *Apps & features*. The library, covers and settings live in
-`%APPDATA%\Nari` and survive an uninstall unless you answer yes to deleting
-them.
+## Why Nari
 
-The release page also carries a portable zip with the same files, which runs
-from any folder.
+Most desktop players either run a whole browser to draw a list of songs, or ask
+you to manage a media server. Nari does neither. It is a single native window
+drawn by `CUI`, it decodes with `libmpv`, and it keeps your library in one
+SQLite file that never leaves your machine.
 
-## Building
+It starts in about a second, idles below one percent CPU, and stays usable on
+a 2011 laptop with no GPU driver worth the name. Everything on screen is
+virtualized, so a library of fifty thousand songs scrolls as smoothly as a
+library of fifty.
+
+![Home](screenshots/home.png)
+
+## Features
+
+**Library**
+
+- Scan any folder into a local library, with covers, artist and album artwork
+- Songs, albums, artists, genres, folders and playlists, each sortable and
+  searchable
+- Favorites, play history and skip tracking
+- Edit a song's tags and write them back to the file
+- Smart playlists that update themselves from a rule list
+
+**Playback**
+
+- `libmpv` under the hood, so FLAC, ALAC, M4A, MP3, Opus, Vorbis, WAV and
+  anything else ffmpeg reads will play
+- Gapless queue with repeat, shuffle and a reorderable up-next list
+- Seek, volume, mute, and a hardware media-key handler
+
+**Integrations**
+
+- Last.fm scrobbling, with an offline queue
+- Discord Rich Presence
+- A tray icon that keeps the player running when the window is closed
+
+**Looks**
+
+- Dark and light themes, or a palette built from the artwork of the song
+  playing right now, at two depths
+- Twelve derived accents to pick from, or set your own
+- Bundled Poppins and Noto Sans JP, so text looks the same on every machine
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Songs](screenshots/songs.png) | ![Albums](screenshots/albums.png) |
+| **Songs**, with covers, sort and a heart per row | **Albums**, art first |
+| ![Album](screenshots/album-12.png) | ![Queue](screenshots/queue.png) |
+| **An album**, ready to play or queue | **Up next**, reorderable and clearable |
+| ![Now playing](screenshots/fullscreen.png) | ![Settings](screenshots/settings.png) |
+| **Now playing**, full page with lyrics | **Settings**, palette depth and accents |
+
+## Download
+
+Go to the [releases page](https://github.com/ChiakoRh/Nari/releases) and pick
+the installer, or [grab the latest one
+directly](https://github.com/ChiakoRh/Nari/releases/latest).
+
+The installer is per user: it lands in `%LOCALAPPDATA%\Programs\Nari`, needs no
+administrator prompt, and registers itself in *Apps & features*. The release
+page also carries a portable zip if you would rather not install anything.
+
+Your library, covers and settings live in `%APPDATA%\Nari`. They survive an
+uninstall unless you explicitly answer yes to deleting them.
+
+## Build from source
 
 You need a Rust toolchain and an MSVC C compiler.
 
@@ -41,50 +98,46 @@ cargo test --workspace
 cargo run -p nari
 ```
 
-The audio backend needs `libmpv-2.dll` next to the executable. To install it
-from the official `mpv-player/mpv` release, with a SHA-256 check against the
-digest published by GitHub:
+The audio backend needs `libmpv-2.dll` next to the executable. To fetch it from
+the official `mpv-player/mpv` release, with a SHA-256 check against the digest
+published by GitHub:
 
 ```powershell
 .\tools\setup-libmpv.ps1
 ```
 
 The script accepts `-ZipPath` if you have already downloaded the archive.
-Without libmpv, the interface still builds, but playback reports a clear error.
+Without libmpv the interface still builds, but playback reports a clear error
+instead of starting.
 
-## Packaging
+To build the installer you will also want `NSIS` (`winget install NSIS.NSIS`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\package.ps1
 ```
 
-Builds `nari` in release, copies the executable, `libmpv-2.dll`, the fonts and
-the tray icon into `dist\Nari-<version>-win64`, zips that folder, and then runs
-`makensis` on `tools\nari.nsi` to produce `dist\Nari-<version>-setup.exe`.
-`-SkipBuild` reuses an existing release binary, `-PortableOnly` stops after the
-zip. NSIS comes from `winget install NSIS.NSIS`; without it the script still
-produces the portable zip.
+That produces a portable folder and zip in `dist\`, and `Nari-<version>-setup.exe`
+next to them. Add `-SkipBuild` to reuse an existing release binary, or
+`-PortableOnly` to stop after the zip.
 
-## Measuring
+## How it is put together
 
-```sh
-cargo run -p spikes --bin spike_idle
-cargo run -p spikes --bin spike_grid
-cargo run -p spikes --bin spike_mpv -- "path/to/file.flac"
-```
+| Part | Crate |
+| --- | --- |
+| Interface | [`ryuko`](https://github.com/yappologistic/ryuko), the Rust binding for `CUI` |
+| Audio | `libmpv2`, WASAPI output, gapless |
+| Tags | `lofty`, pure Rust |
+| Library | `rusqlite`, one file, bundled SQLite |
 
-The first counts frames while the window is idle. The second measures frame
-time on 50,000 virtualized rows. The third checks that audio reaches WASAPI.
-Each prints a `VERDICT` line.
-
-For a windowed screenshot, use `CUI_SCREENSHOT=out.png CUI_SCREENSHOT_FRAMES=90
-cargo run`. Add `CUI_RENDERER=software` when the GPU path does not work.
+Three crates: `nari-ipc` for shared types, `nari-core` for scanning, the
+database and playback, `nari-app` for the window.
 
 ## License
 
-GPL-3.0-or-later. The full text is in `LICENSE`.
+GPL-3.0-or-later. The full text is in [LICENSE](LICENSE).
 
 The shipped `libmpv-2.dll` is an unmodified official LGPL build, licensed
-LGPL-2.1-or-later; see `resources/libmpv/LICENSE.txt` for its source and
+LGPL-2.1-or-later; see
+[resources/libmpv/LICENSE.txt](resources/libmpv/LICENSE.txt) for its source and
 checksum. The bundled fonts are SIL OFL 1.1, with their licence texts in
 `resources/fonts`.

@@ -15,8 +15,9 @@ use crate::state::State;
 use crate::theme;
 use crate::widgets::{count_label, page_header};
 
-const TABS: [&str; 7] = [
+const TABS: [&str; 8] = [
     "Appearance",
+    "Interface",
     "Playback",
     "Library",
     "Lyrics",
@@ -136,11 +137,12 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             ScrollOpts::new().height(Size::Fill).gap(28.0),
             |ui| match state.settings_tab {
                 0 => appearance(ui, state),
-                1 => playback(ui, state),
-                2 => library(ui, state),
-                3 => lyrics(ui, state),
-                4 => accounts(ui, state),
-                5 => storage(ui, state),
+                1 => interface(ui, state),
+                2 => playback(ui, state),
+                3 => library(ui, state),
+                4 => lyrics(ui, state),
+                5 => accounts(ui, state),
+                6 => storage(ui, state),
                 _ => about(ui, state),
             },
         );
@@ -254,7 +256,9 @@ fn appearance(ui: &mut Ui, state: &mut State) {
             }
         }
     });
+}
 
+fn interface(ui: &mut Ui, state: &mut State) {
     section(ui, "Interface", icons::TYPE, |ui| {
         if switch_option(
             ui,

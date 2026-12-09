@@ -83,30 +83,6 @@ fn sidebar(ui: &mut Ui, state: &mut State) {
             }
 
             ui.spacer();
-
-            if let Some(song) = state.now_playing().cloned() {
-                let texture = state.cover(&song);
-                let clicked = ui.card(
-                    ryuko::CardOpts::new()
-                        .id("sidebar-now")
-                        .hoverable(true)
-                        .width(Size::Fill)
-                        .pad(6.0)
-                        .gap(8.0),
-                    |ui| {
-                        ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
-                            cover(ui, texture, 36.0, 4.0);
-                            ui.column(BoxOpts::new().width(Size::Grow(1.0)).gap(1.0), |ui| {
-                                ui.text(&shorten(&song.title, 18));
-                                ui.muted(&shorten(&song.artists.join(", "), 20));
-                            });
-                        });
-                    },
-                );
-                if clicked {
-                    state.navigate(Page::Fullscreen);
-                }
-            }
         },
     );
 }
@@ -415,7 +391,17 @@ fn parse_page(name: &str) -> Option<Page> {
         _ => key
             .strip_prefix("song-edit-")
             .and_then(|id| id.parse().ok())
-            .map(Page::SongEdit),
+            .map(Page::SongEdit)
+            .or_else(|| {
+                key.strip_prefix("album-")
+                    .and_then(|id| id.parse().ok())
+                    .map(Page::AlbumInfo)
+            })
+            .or_else(|| {
+                key.strip_prefix("artist-")
+                    .and_then(|id| id.parse().ok())
+                    .map(Page::ArtistInfo)
+            }),
     }
 }
 
@@ -501,7 +487,7 @@ fn main() {
     // Screenshot aid: `NARI_SETTINGS_TAB=1` opens a settings tab without a click.
     if let Ok(tab) = std::env::var("NARI_SETTINGS_TAB") {
         if let Ok(index) = tab.parse::<i32>() {
-            state.settings_tab = index.clamp(0, 6);
+            state.settings_tab = index.clamp(0, 7);
         }
     }
     let mut app = App::new(AppDesc::new("Nari").size(1180, 760));
