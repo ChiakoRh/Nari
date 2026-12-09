@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Brand mark: the two kana in near-white on the app's own charcoal. The
+       accent colour belongs to the interface, so the logo stays neutral.
+       Yu Gothic is a system face and is only needed when this file is
+       rasterised into `nari.ico`, never at runtime. -->
+  <rect width="256" height="256" fill="#161618"/>
+  <text x="128" y="128" fill="#f0f0f2" text-anchor="middle" dominant-baseline="central"
+        font-family="Yu Gothic, YuGothic, Meiryo, sans-serif" font-size="88"
+        font-weight="600">ナリ</text>
+</svg>
