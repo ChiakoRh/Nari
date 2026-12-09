@@ -6,8 +6,8 @@
 use nari_core::lastfm::LastFmCredentials;
 use nari_core::settings::Theme;
 use ryuko::{
-    icons, BoxOpts, ButtonOpts, ButtonVariant, Color, FaderOpts, InputOpts, ScrollOpts,
-    SegmentedOpts, SelectOpts, Size, SliderOpts, TabsOpts, Token, Ui,
+    icons, BoxOpts, ButtonOpts, ButtonVariant, Color, FaderOpts, FilePickerOpts, InputOpts,
+    ScrollOpts, SegmentedOpts, SelectOpts, Size, SliderOpts, TabsOpts, Token, Ui,
 };
 
 use crate::pages::frame;
@@ -15,12 +15,13 @@ use crate::state::State;
 use crate::theme;
 use crate::widgets::{count_label, page_header};
 
-const TABS: [&str; 6] = [
+const TABS: [&str; 7] = [
     "Appearance",
     "Playback",
     "Library",
     "Lyrics",
     "Accounts",
+    "Storage",
     "About",
 ];
 
@@ -139,6 +140,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                 2 => library(ui, state),
                 3 => lyrics(ui, state),
                 4 => accounts(ui, state),
+                5 => storage(ui, state),
                 _ => about(ui, state),
             },
         );
@@ -617,6 +619,79 @@ fn lyrics(ui: &mut Ui, state: &mut State) {
             );
         }
     });
+}
+
+fn storage(ui: &mut Ui, state: &mut State) {
+    section(ui, "Application data", icons::DATABASE, |ui| {
+        let folder = nari_core::paths::data_dir();
+        option(
+            ui,
+            "Data folder",
+            "The library database, the cover cache and every setting live here.",
+            |ui| {
+                ui.muted(&folder.display().to_string());
+            },
+        );
+        divider(ui);
+        ui.row(
+            BoxOpts::new().width(Size::Fill).gap(8.0).pad_xy(0.0, 8.0),
+            |ui| {
+                if ui.button("Export data", ButtonOpts::new().icon(icons::UPLOAD)) {
+                    state.export_picker = true;
+                }
+                if ui.button("Import data", ButtonOpts::new().icon(icons::DOWNLOAD)) {
+                    state.import_picker = true;
+                }
+                if ui.button("Open folder", ButtonOpts::new().icon(icons::FOLDER_OPEN)) {
+                    // Explorer is the platform's own browser; no shell crate for one call.
+                    let _ = std::process::Command::new("explorer").arg(&folder).spawn();
+                }
+                ui.spacer();
+            },
+        );
+    });
+
+    section(ui, "Restore", icons::ARCHIVE, |ui| {
+        option(
+            ui,
+            "Importing a backup",
+            "An import writes the database on the next launch, because the live one is open.",
+            |_| {},
+        );
+    });
+
+    if let Some(chosen) = ui.file_picker(
+        "export-data",
+        &mut state.export_picker,
+        FilePickerOpts::new()
+            .folders(true)
+            .title("Choose where to save the backup"),
+    ) {
+        let parent = std::path::PathBuf::from(chosen);
+        state.spawn_job("Exporting data", move || {
+            match nari_core::backup::export(&parent) {
+                Ok(path) => format!("Exported to {}", path.display()),
+                Err(error) => format!("Export failed: {error}"),
+            }
+        });
+    }
+
+    if let Some(chosen) = ui.file_picker(
+        "import-data",
+        &mut state.import_picker,
+        FilePickerOpts::new()
+            .folders(true)
+            .title("Choose the backup folder (the one holding nari.db)"),
+    ) {
+        let folder = std::path::PathBuf::from(chosen);
+        state.spawn_job(
+            "Importing data",
+            move || match nari_core::backup::stage_import(&folder) {
+                Ok(()) => "Backup staged: restart Nari to apply".to_string(),
+                Err(error) => format!("Import failed: {error}"),
+            },
+        );
+    }
 }
 
 fn accounts(ui: &mut Ui, state: &mut State) {

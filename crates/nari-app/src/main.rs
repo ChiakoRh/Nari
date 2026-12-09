@@ -3,6 +3,7 @@
 //! Nari, a desktop music player.
 
 mod pages;
+mod scrobble;
 mod state;
 mod theme;
 mod widgets;
@@ -478,6 +479,13 @@ fn main() {
         return;
     }
 
+    // A staged backup has to land before anything opens the database.
+    match nari_core::backup::apply_staged_import() {
+        Ok(true) => log::info!("staged backup applied"),
+        Ok(false) => {}
+        Err(error) => log::error!("staged backup failed: {error}"),
+    }
+
     let mut state = State::default();
     if let Ok(page) = std::env::var("NARI_PAGE") {
         if let Some(found) = parse_page(&page) {
@@ -487,7 +495,7 @@ fn main() {
     // Screenshot aid: `NARI_SETTINGS_TAB=1` opens a settings tab without a click.
     if let Ok(tab) = std::env::var("NARI_SETTINGS_TAB") {
         if let Ok(index) = tab.parse::<i32>() {
-            state.settings_tab = index.clamp(0, 5);
+            state.settings_tab = index.clamp(0, 6);
         }
     }
     let mut app = App::new(AppDesc::new("Nari").size(1180, 760));

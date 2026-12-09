@@ -284,6 +284,7 @@ pub struct State {
     pub db: Option<Database>,
     pub library: Library,
     pub settings: Settings,
+    pub scrobbler: crate::scrobble::Scrobbler,
     pub theme: ryuko::ThemeChoice,
 
     pub player: Option<Player>,
@@ -314,6 +315,8 @@ pub struct State {
     pub lastfm_key: ryuko::TextBuffer,
     pub new_playlist: ryuko::TextBuffer,
     pub job_rx: Option<std::sync::mpsc::Receiver<String>>,
+    pub export_picker: bool,
+    pub import_picker: bool,
     pub song_grid: GridState,
     pub detail_grid: GridState,
     pub sort: Sort,
@@ -346,6 +349,7 @@ impl Default for State {
             db: None,
             library: Library::default(),
             settings: Settings::default(),
+            scrobbler: crate::scrobble::Scrobbler::start(),
             theme: ryuko::ThemeChoice::System,
             player: None,
             queue: Queue::new(),
@@ -370,6 +374,8 @@ impl Default for State {
             lastfm_key: ryuko::TextBuffer::new(""),
             new_playlist: ryuko::TextBuffer::new(""),
             job_rx: None,
+            export_picker: false,
+            import_picker: false,
             song_grid: GridState::new(0),
             detail_grid: GridState::new(0),
             sort: Sort::default(),
@@ -452,6 +458,14 @@ impl State {
                 self.library.recent = queries::recently_played(&db, 30).unwrap_or_default();
                 self.library.most_played = queries::most_played(&db, 30).unwrap_or_default();
                 self.settings = Settings::load(&db).unwrap_or_default();
+                self.lastfm_key = ryuko::TextBuffer::new(
+                    &self
+                        .settings
+                        .lastfm_key
+                        .clone()
+                        .unwrap_or_default()
+                        .replace('\n', " | "),
+                );
                 self.db = Some(db);
             }
             self.song_grid = GridState::new(self.library.songs.len());
@@ -528,6 +542,20 @@ impl State {
         self.duration = status.duration_secs;
         self.playing = matches!(status.state, PlayerState::Playing);
         self.now_path = status.path;
+
+        self.scrobbler.observe(
+            self.now_path.as_deref(),
+            self.position,
+            self.playing,
+            &self.settings,
+            |path| {
+                self.library
+                    .songs
+                    .iter()
+                    .find(|song| song.path == path)
+                    .cloned()
+            },
+        );
 
         if self.page == Page::Lyrics || self.page == Page::Fullscreen {
             let current = self.now_playing().map(|song| {

@@ -4,6 +4,7 @@
 
 pub mod artist_info;
 pub mod artwork;
+pub mod backup;
 pub mod db;
 pub mod http;
 pub mod lastfm;
