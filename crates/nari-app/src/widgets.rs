@@ -311,7 +311,9 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
         GridColumn::new("Artist").width(170.0).priority(2),
         GridColumn::new("Album").width(160.0).priority(3),
         GridColumn::new("Time").width(70.0).align(TextAlign::End),
-        GridColumn::new("").width(56.0).fixed(true),
+        // CUI hands the spare width to the last shown column, so the heart
+        // lives there and is pushed to the right edge with a spacer.
+        GridColumn::new("").width(56.0),
     ];
     let mut grid = GridState::default();
     ui.data_grid(
@@ -360,9 +362,12 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
             ui.grid_cell_text(&shorten(&album, 18));
             ui.grid_cell_text(&clock(duration));
             ui.grid_cell(|ui| {
-                if heart(ui, favorite) {
-                    state.toggle_favorite(song_id);
-                }
+                ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                    ui.spacer();
+                    if heart(ui, favorite) {
+                        state.toggle_favorite(song_id);
+                    }
+                });
             });
 
             let action = state

@@ -298,6 +298,8 @@ pub struct State {
     pub player: Option<Player>,
     /// Presses from the hardware media keys, pumped on their own thread.
     pub media: std::sync::mpsc::Receiver<crate::hotkeys::MediaKey>,
+    /// Clicks and menu choices from the notification-area icon.
+    pub tray: std::sync::mpsc::Receiver<crate::tray::TrayCommand>,
     pub discord: crate::discord::Discord,
     pub queue: Queue,
     pub playing: bool,
@@ -371,6 +373,7 @@ impl Default for State {
             theme: ryuko::ThemeChoice::System,
             player: None,
             media: crate::hotkeys::spawn(),
+            tray: crate::tray::spawn(),
             discord: crate::discord::Discord::start(),
             queue: Queue::new(),
             playing: false,

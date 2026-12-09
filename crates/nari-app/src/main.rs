@@ -8,6 +8,7 @@ mod pages;
 mod scrobble;
 mod state;
 mod theme;
+mod tray;
 mod widgets;
 
 use std::path::Path;
@@ -522,6 +523,16 @@ fn main() {
                         state.play_pause();
                     }
                 }
+            }
+        }
+        crate::tray::set_close_to_tray(state.settings.close_to_tray);
+        while let Ok(command) = state.tray.try_recv() {
+            match command {
+                crate::tray::TrayCommand::PlayPause => state.play_pause(),
+                crate::tray::TrayCommand::Next => state.next(),
+                crate::tray::TrayCommand::Previous => state.previous(),
+                crate::tray::TrayCommand::Show => crate::tray::show_main(),
+                crate::tray::TrayCommand::Quit => crate::tray::request_quit(),
             }
         }
         // Screenshot aid: `NARI_THEME=light` pins the mode after settings load.

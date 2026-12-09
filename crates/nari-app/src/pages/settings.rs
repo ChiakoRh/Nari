@@ -267,6 +267,17 @@ fn appearance(ui: &mut Ui, state: &mut State) {
         }
         divider(ui);
 
+        if switch_option(
+            ui,
+            5,
+            "Close to tray",
+            "The window hides to the notification area; quit from its menu.",
+            &mut state.settings.close_to_tray,
+        ) {
+            state.save_settings();
+        }
+        divider(ui);
+
         let mut scale = state.settings.font_scale;
         if slider_option(
             ui,

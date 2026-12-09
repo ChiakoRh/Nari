@@ -154,6 +154,8 @@ pub struct Settings {
     pub hide_on_close: bool,
     pub tray_single_click: bool,
     pub reduced_motion: bool,
+    /// The window hides to the notification area instead of quitting.
+    pub close_to_tray: bool,
     pub disable_animations_on_battery: bool,
     pub prevent_screen_sleep: bool,
     pub save_lyrics_mode: String,
@@ -251,6 +253,7 @@ impl Default for Settings {
             hide_on_close: false,
             tray_single_click: false,
             reduced_motion: false,
+            close_to_tray: true,
             disable_animations_on_battery: false,
             prevent_screen_sleep: true,
             save_lyrics_mode: "NONE".to_string(),
