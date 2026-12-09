@@ -412,7 +412,10 @@ fn parse_page(name: &str) -> Option<Page> {
         "lyrics" => Some(Page::Lyrics),
         "settings" => Some(Page::Settings),
         "fullscreen" | "nowplaying" => Some(Page::Fullscreen),
-        _ => None,
+        _ => key
+            .strip_prefix("song-edit-")
+            .and_then(|id| id.parse().ok())
+            .map(Page::SongEdit),
     }
 }
 
