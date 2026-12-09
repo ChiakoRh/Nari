@@ -121,6 +121,8 @@ pub struct Settings {
     pub accent: Option<String>,
     pub dynamic_theme: bool,
     pub dynamic_variant: usize,
+    /// 0 = subtle (Nora's model), 1 = rich (page carries the cover hue).
+    pub dynamic_style: usize,
     pub corner_style: String,
     pub font_scale: f32,
     pub row_density: String,
@@ -207,6 +209,7 @@ impl Default for Settings {
             accent: None,
             dynamic_theme: true,
             dynamic_variant: 4,
+            dynamic_style: 0,
             corner_style: "Subtle".to_string(),
             font_scale: 1.0,
             row_density: "Regular".to_string(),
@@ -337,6 +340,7 @@ mod tests {
         let settings: Settings = serde_json::from_str(json).unwrap();
         assert!(settings.dynamic_theme);
         assert_eq!(settings.dynamic_variant, 4);
+        assert_eq!(settings.dynamic_style, 0);
     }
 
     #[test]

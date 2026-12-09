@@ -320,9 +320,9 @@ pub struct State {
     pub filter: Filter,
 
     pub accent: Option<(u8, u8, u8)>,
-    /// Accent, mode and variant the palette was last built for; see
+    /// Accent, mode, variant and style the palette was last built for; see
     /// `theme::apply_accent`.
-    pub accent_applied: Option<((u8, u8, u8), ryuko::ThemeMode, crate::theme::Variant)>,
+    pub accent_applied: crate::theme::Applied,
     pub toasts: Vec<Toast>,
     pub frame: u64,
 

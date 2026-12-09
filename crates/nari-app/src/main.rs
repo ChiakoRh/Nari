@@ -439,9 +439,29 @@ fn demo_queue(state: &mut State) {
     }
 }
 
+/// Chrome and this player share two cores with the audio device, so a busy
+/// background page can push the audio thread past its buffer. Above normal is
+/// the smallest step that keeps nari scheduled ahead of it.
+#[cfg(windows)]
+fn raise_process_priority() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn SetPriorityClass(process: isize, class: u32) -> i32;
+    }
+    const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+    unsafe {
+        SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+    }
+}
+
+#[cfg(not(windows))]
+fn raise_process_priority() {}
+
 fn main() {
     env_logger::init();
     log::info!("nari starting");
+    raise_process_priority();
 
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 2 && args[1] == "--scan" {
@@ -502,6 +522,10 @@ fn main() {
         if let Ok(hex) = std::env::var("NARI_ACCENT") {
             state.accent = theme::parse_hex(&hex);
         }
+        // `NARI_STYLE=rich` pins the palette depth for a screenshot.
+        if let Ok(style) = std::env::var("NARI_STYLE") {
+            state.settings.dynamic_style = usize::from(style == "rich");
+        }
         // `set_theme` rebuilds the whole palette, so calling it every frame wipes
         // the cover colours `apply_accent` mixed in a frame earlier.
         let mode = theme::theme_mode(state.theme);
@@ -520,6 +544,7 @@ fn main() {
                 .settings
                 .dynamic_variant
                 .min(theme::VARIANTS.len() - 1)],
+            theme::Style::from_index(state.settings.dynamic_style),
             &mut state.accent_applied,
         );
         shortcuts(ui, &mut state);

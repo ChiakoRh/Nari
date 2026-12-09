@@ -86,12 +86,26 @@ fn main() {
     let mut first = None;
     let mut wall_start = Instant::now();
     let mut pos_start = 0.0;
+    // mpv on WASAPI logs nothing when the output device underruns, so the
+    // playback clock is the instrument: a stall shows up as wall time passing
+    // without `time-pos` moving.
+    let mut stalls: Vec<f64> = Vec::new();
+    let mut last_pos = 0.0;
+    let mut last_move = Instant::now();
     if prewarm > 0 {
         let _ = mpv.set_property("pause", false);
     }
     while play_at.elapsed().as_secs_f64() < seconds {
         while mpv.wait_event(0.0).is_some() {}
         let pos = mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+        if pos > last_pos + 0.001 {
+            let held = last_move.elapsed().as_secs_f64();
+            if pos > 0.05 && held > 0.08 {
+                stalls.push(held * 1000.0);
+            }
+            last_pos = pos;
+            last_move = Instant::now();
+        }
         if first.is_none() && pos > 0.02 {
             first = Some(play_at.elapsed());
             wall_start = Instant::now();
@@ -125,6 +139,16 @@ fn main() {
         wall_start.elapsed().as_secs_f64()
     );
     println!("underruns      {underruns}");
+    match stalls
+        .iter()
+        .copied()
+        .fold(None::<(usize, f64)>, |acc, value| match acc {
+            Some((count, worst)) => Some((count + 1, worst.max(value))),
+            None => Some((1, value)),
+        }) {
+        Some((count, worst)) => println!("stalls >80ms   {count} (worst {worst:.0} ms)"),
+        None => println!("stalls >80ms   none"),
+    }
     println!("log errors     {errors}");
     println!("ao device      {audio:?}");
 }

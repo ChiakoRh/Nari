@@ -50,9 +50,11 @@ impl Player {
             init.set_option("volume", "50")?;
             // Measured here: the first audible sample arrives about 200 ms after
             // `loadfile` (device open plus the first decode) and that barely
-            // moves between 0.1 and 0.6 s, while no value underran even with
-            // three CPU hogs running. 0.3 s keeps slack without adding wait.
-            let _ = init.set_option("audio-buffer", "0.3");
+            // moves between 0.1 and 0.6 s. The stutter is the other side of the
+            // same number: under CPU load the playback clock stalls up to 200 ms
+            // with 0.3 s of buffer and far less with 0.6 s, because the output
+            // device has nothing to fall back on.
+            let _ = init.set_option("audio-buffer", "0.6");
             // ReplayGain without this boosts loud masters past full scale, which
             // is heard as crackle rather than as volume.
             let _ = init.set_option("replaygain-clip", "yes");

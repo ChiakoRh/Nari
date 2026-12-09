@@ -6,8 +6,8 @@
 use nari_core::lastfm::LastFmCredentials;
 use nari_core::settings::Theme;
 use ryuko::{
-    icons, BoxOpts, ButtonOpts, ButtonVariant, Color, FaderOpts, InputOpts, ScrollOpts, SelectOpts,
-    Size, SliderOpts, TabsOpts, Token, Ui,
+    icons, BoxOpts, ButtonOpts, ButtonVariant, Color, FaderOpts, InputOpts, ScrollOpts,
+    SegmentedOpts, SelectOpts, Size, SliderOpts, TabsOpts, Token, Ui,
 };
 
 use crate::pages::frame;
@@ -173,6 +173,25 @@ fn appearance(ui: &mut Ui, state: &mut State) {
             state.save_settings();
             state.accent_applied = None;
         }
+        divider(ui);
+        option(
+            ui,
+            "Palette depth",
+            "How much of the cover colour reaches the page, not just the accent.",
+            |ui| {
+                let mut index = state.settings.dynamic_style as i32;
+                if ui.segmented(
+                    "dynamic-style",
+                    &theme::STYLES,
+                    &mut index,
+                    SegmentedOpts::new(),
+                ) {
+                    state.settings.dynamic_style = index.max(0) as usize;
+                    state.save_settings();
+                    state.accent_applied = None;
+                }
+            },
+        );
         divider(ui);
 
         match state.accent {

@@ -134,16 +134,215 @@ pub fn variant_color(accent: (u8, u8, u8), variant: Variant) -> Color {
     )
 }
 
+/// What the last palette was built from: cover colour, mode, variant, style.
+pub type Applied = Option<((u8, u8, u8), ThemeMode, Variant, Style)>;
+
+/// How far the cover colour reaches past the accent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    /// Nora's model: a neutral page whose surfaces only hint at the cover.
+    Subtle,
+    /// The earlier Nari palette: page, surfaces and borders all carry the hue.
+    Rich,
+}
+
+/// The two styles in the order the settings control lists them.
+pub const STYLES: [&str; 2] = ["Subtle", "Rich"];
+
+impl Style {
+    pub fn from_index(index: usize) -> Self {
+        if index == 1 {
+            Style::Rich
+        } else {
+            Style::Subtle
+        }
+    }
+}
+
+/// Every colour the palette is allowed to touch, so the two styles differ in
+/// the numbers below and nowhere else.
+struct Palette {
+    background: Color,
+    surface: Color,
+    surface_raised: Color,
+    surface_muted: Color,
+    foreground: Color,
+    text_secondary: Color,
+    text_muted: Color,
+    border: Color,
+    border_subtle: Color,
+    border_strong: Color,
+    track: Color,
+    track_hover: Color,
+    accent: Color,
+}
+
+fn build_palette(hue: f32, dark: bool, variant: Variant, style: Style) -> Palette {
+    if style == Style::Subtle {
+        let neutral_hue = if dark { 228.0 } else { 212.0 };
+        let tint = 0.05;
+        let foreground = if dark {
+            hsl(neutral_hue, 0.02, 0.97)
+        } else {
+            hsl(neutral_hue, 0.05, 0.08)
+        };
+        return Palette {
+            background: if dark {
+                hsl(neutral_hue, 0.07, 0.14)
+            } else {
+                hsl(neutral_hue, 0.0, 1.0)
+            },
+            surface: if dark {
+                hsl(hue, tint, 0.20)
+            } else {
+                hsl(hue, variant.saturation.min(0.25), 0.94)
+            },
+            surface_raised: if dark {
+                hsl(hue, tint, 0.24)
+            } else {
+                hsl(hue, variant.saturation.min(0.30), 0.90)
+            },
+            surface_muted: if dark {
+                hsl(hue, tint, 0.17)
+            } else {
+                hsl(hue, variant.saturation.min(0.20), 0.96)
+            },
+            foreground,
+            text_secondary: if dark {
+                hsl(neutral_hue, 0.03, 0.72)
+            } else {
+                hsl(neutral_hue, 0.05, 0.36)
+            },
+            text_muted: if dark {
+                hsl(neutral_hue, 0.03, 0.54)
+            } else {
+                hsl(neutral_hue, 0.04, 0.50)
+            },
+            border: if dark {
+                hsl(hue, tint, 0.26)
+            } else {
+                hsl(hue, tint, 0.84)
+            },
+            border_subtle: if dark {
+                hsl(hue, tint, 0.19)
+            } else {
+                hsl(hue, tint, 0.89)
+            },
+            border_strong: if dark {
+                hsl(hue, tint, 0.34)
+            } else {
+                hsl(hue, tint, 0.75)
+            },
+            track: if dark {
+                hsl(hue, tint, 0.25)
+            } else {
+                hsl(hue, tint, 0.86)
+            },
+            track_hover: if dark {
+                hsl(hue, tint, 0.31)
+            } else {
+                hsl(hue, tint, 0.80)
+            },
+            accent: hsl(
+                hue,
+                variant.saturation,
+                if dark {
+                    variant.lightness.max(0.60)
+                } else {
+                    variant.lightness.min(0.42)
+                },
+            ),
+        };
+    }
+
+    // Rich: the page itself is tinted. The dark levels stay under 0.13
+    // lightness so a pale cover cannot wash the interface out.
+    let surface_saturation = variant.tint * 0.30;
+    let foreground = if dark {
+        hsl(hue, 0.05, 0.96)
+    } else {
+        hsl(hue, 0.10, 0.12)
+    };
+    Palette {
+        background: if dark {
+            hsl(hue, surface_saturation, 0.115)
+        } else {
+            hsl(hue, surface_saturation * 0.6, 0.975)
+        },
+        surface: if dark {
+            hsl(hue, surface_saturation, 0.150)
+        } else {
+            hsl(hue, surface_saturation * 0.7, 0.945)
+        },
+        surface_raised: if dark {
+            hsl(hue, surface_saturation, 0.190)
+        } else {
+            hsl(hue, surface_saturation * 0.7, 0.905)
+        },
+        surface_muted: if dark {
+            hsl(hue, surface_saturation * 0.8, 0.128)
+        } else {
+            hsl(hue, surface_saturation * 0.6, 0.925)
+        },
+        foreground,
+        text_secondary: if dark {
+            hsl(hue, 0.07, 0.72)
+        } else {
+            hsl(hue, 0.08, 0.36)
+        },
+        text_muted: if dark {
+            hsl(hue, 0.06, 0.54)
+        } else {
+            hsl(hue, 0.07, 0.50)
+        },
+        border: if dark {
+            hsl(hue, surface_saturation * 0.7, 0.26)
+        } else {
+            hsl(hue, surface_saturation * 0.5, 0.84)
+        },
+        border_subtle: if dark {
+            hsl(hue, surface_saturation * 0.6, 0.19)
+        } else {
+            hsl(hue, surface_saturation * 0.5, 0.89)
+        },
+        border_strong: if dark {
+            hsl(hue, surface_saturation * 0.7, 0.34)
+        } else {
+            hsl(hue, surface_saturation * 0.5, 0.75)
+        },
+        track: if dark {
+            hsl(hue, surface_saturation * 0.6, 0.24)
+        } else {
+            hsl(hue, surface_saturation * 0.5, 0.86)
+        },
+        track_hover: if dark {
+            hsl(hue, surface_saturation * 0.6, 0.30)
+        } else {
+            hsl(hue, surface_saturation * 0.5, 0.80)
+        },
+        accent: hsl(
+            hue,
+            variant.saturation,
+            if dark {
+                variant.lightness.max(0.52)
+            } else {
+                variant.lightness.min(0.55)
+            },
+        ),
+    }
+}
+
 /// Nari follows the library's own artwork instead of a fixed accent. The whole
 /// palette is rebuilt from the accent's hue so the text keeps its contrast,
 /// which a plain mix into a fixed palette cannot guarantee. Rebuilding is cheap
-/// but only needed when the accent, mode or variant changes;`State::accent_applied`
-/// remembers that triple.
+/// but only needed when the accent, mode, variant or style changes;
+/// `State::accent_applied` remembers that set.
 pub fn apply_accent(
     ui: &mut Ui,
     accent: Option<(u8, u8, u8)>,
     variant: Variant,
-    applied: &mut Option<((u8, u8, u8), ThemeMode, Variant)>,
+    style: Style,
+    applied: &mut Applied,
 ) {
     let Some((red, green, blue)) = accent else {
         // Dynamic theme turned off: put the stock palette back once.
@@ -158,108 +357,32 @@ pub fn apply_accent(
     // change by rewriting the whole colour table for ~0.32 s, which would erase
     // a palette written only once; 20 `set_color` calls cost nothing next to a
     // frame of layout.
-    *applied = Some(((red, green, blue), ui.theme_mode(), variant));
+    *applied = Some(((red, green, blue), ui.theme_mode(), variant, style));
     let mode = ui.theme_mode();
-
-    let (hue, _, _) = rgb_to_hsl((red, green, blue));
     let dark = mode == ThemeMode::Dark;
-    let saturation = variant.saturation;
-    // Nora leaves the page background alone and only converts the cover into a
-    // near-neutral surface: LightVibrant's hue with saturation forced down to
-    // 0.05. The colour lives in the accent, not in the background.
-    let tint = 0.05;
-    let neutral_hue = if dark { 228.0 } else { 212.0 };
-
-    let background = if dark {
-        hsl(neutral_hue, 0.07, 0.14)
-    } else {
-        hsl(neutral_hue, 0.0, 1.0)
-    };
-    let surface = if dark {
-        hsl(hue, tint, 0.20)
-    } else {
-        hsl(hue, saturation.min(0.25), 0.94)
-    };
-    let surface_raised = if dark {
-        hsl(hue, tint, 0.24)
-    } else {
-        hsl(hue, saturation.min(0.30), 0.90)
-    };
-    let surface_muted = if dark {
-        hsl(hue, tint, 0.17)
-    } else {
-        hsl(hue, saturation.min(0.20), 0.96)
-    };
-
-    // Text is not themed either: near-white on dark, near-black on light.
-    let foreground = if dark {
-        hsl(neutral_hue, 0.02, 0.97)
-    } else {
-        hsl(neutral_hue, 0.05, 0.08)
-    };
-    let text_secondary = if dark {
-        hsl(neutral_hue, 0.03, 0.72)
-    } else {
-        hsl(neutral_hue, 0.05, 0.36)
-    };
-    let text_muted = if dark {
-        hsl(neutral_hue, 0.03, 0.54)
-    } else {
-        hsl(neutral_hue, 0.04, 0.50)
-    };
-
-    let accent_color = {
-        let mut light = variant.lightness;
-        // The accent sits on the surface, so dark modes need it lighter than
-        // the cover itself and light modes need it darker.
-        light = if dark {
-            light.max(0.60)
-        } else {
-            light.min(0.42)
-        };
-        hsl(hue, saturation, light)
-    };
+    let (hue, _, _) = rgb_to_hsl((red, green, blue));
+    let palette = build_palette(hue, dark, variant, style);
+    let accent_color = palette.accent;
     let (ar, ag, ab) = (accent_color.r(), accent_color.g(), accent_color.b());
 
     let mut theme = ui.theme();
     for (token, color) in [
-        (Token::Background, background),
-        (Token::Surface, surface),
-        (Token::SurfaceRaised, surface_raised),
-        (Token::SurfaceMuted, surface_muted),
-        (Token::Foreground, foreground),
-        (Token::TextSecondary, text_secondary),
-        (Token::TextMuted, text_muted),
-        (
-            Token::Border,
-            if dark {
-                hsl(hue, tint, 0.26)
-            } else {
-                hsl(hue, tint, 0.84)
-            },
-        ),
-        (
-            Token::BorderSubtle,
-            if dark {
-                hsl(hue, tint, 0.19)
-            } else {
-                hsl(hue, tint, 0.89)
-            },
-        ),
-        (
-            Token::BorderStrong,
-            if dark {
-                hsl(hue, tint, 0.34)
-            } else {
-                hsl(hue, tint, 0.75)
-            },
-        ),
+        (Token::Background, palette.background),
+        (Token::Surface, palette.surface),
+        (Token::SurfaceRaised, palette.surface_raised),
+        (Token::SurfaceMuted, palette.surface_muted),
+        (Token::Foreground, palette.foreground),
+        (Token::TextSecondary, palette.text_secondary),
+        (Token::TextMuted, palette.text_muted),
+        (Token::Border, palette.border),
+        (Token::BorderSubtle, palette.border_subtle),
+        (Token::BorderStrong, palette.border_strong),
         (Token::Accent, accent_color),
         (
             Token::AccentStrong,
             hsl(
                 hue,
-                saturation,
+                variant.saturation,
                 (variant.lightness + if dark { 0.12 } else { -0.12 }).clamp(0.0, 1.0),
             ),
         ),
@@ -273,24 +396,10 @@ pub fn apply_accent(
             },
         ),
         (Token::ControlOn, accent_color),
-        (Token::ControlGlyph, foreground),
-        (
-            Token::ControlTrack,
-            if dark {
-                hsl(hue, tint, 0.25)
-            } else {
-                hsl(hue, tint, 0.86)
-            },
-        ),
-        (
-            Token::ControlTrackHover,
-            if dark {
-                hsl(hue, tint, 0.31)
-            } else {
-                hsl(hue, tint, 0.80)
-            },
-        ),
-        (Token::ControlThumb, foreground),
+        (Token::ControlGlyph, palette.foreground),
+        (Token::ControlTrack, palette.track),
+        (Token::ControlTrackHover, palette.track_hover),
+        (Token::ControlThumb, palette.foreground),
         (Token::ControlThumbOn, accent_color),
         (Token::Hover, Color::rgba(ar, ag, ab, 20)),
         (Token::Active, Color::rgba(ar, ag, ab, 36)),
