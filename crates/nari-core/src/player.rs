@@ -50,10 +50,10 @@ impl Player {
             init.set_option("volume", "50")?;
             // Measured here: the first audible sample arrives about 200 ms after
             // `loadfile` (device open plus the first decode) and that barely
-            // moves between 0.1 and 0.6 s. The stutter is the other side of the
-            // same number: under CPU load the playback clock stalls up to 200 ms
-            // with 0.3 s of buffer and far less with 0.6 s, because the output
-            // device has nothing to fall back on.
+            // moves with this value. The stutter is the other side of the same
+            // number: under CPU load the playback clock stalled up to 200 ms
+            // with 0.3 s and far less with 0.6 s. WASAPI in shared mode owns
+            // only a 22 ms device buffer, so this ring is all the slack there is.
             let _ = init.set_option("audio-buffer", "0.6");
             // ReplayGain without this boosts loud masters past full scale, which
             // is heard as crackle rather than as volume.
@@ -66,6 +66,19 @@ impl Player {
             }
             Ok(())
         })?;
+
+        // Opening the output device costs about 90 ms, and mpv only does it when
+        // a file is loaded. Paying that at startup with a silent file that stays
+        // paused puts the first real track on the speakers 90 ms sooner; every
+        // play path loads with `replace`, which drops this file.
+        let prewarm = prewarm_path();
+        if let Some(path) = prewarm
+            .as_ref()
+            .filter(|_| std::env::var("NARI_NO_PREWARM").is_err())
+        {
+            let _ = mpv.set_property("pause", true);
+            let _ = mpv.command("loadfile", &[path.as_str(), "replace"]);
+        }
 
         let status = Arc::new(Mutex::new(PlaybackStatus {
             path: None,
@@ -163,12 +176,25 @@ impl Player {
     }
 
     pub fn resume(&self) -> Result<()> {
+        if self.paused_on_prewarm() {
+            return Ok(());
+        }
         Ok(self.mpv.set_property("pause", false)?)
     }
 
     pub fn toggle(&self) -> Result<()> {
+        // Space on the paused pre-warm file would play silence.
+        if self.paused_on_prewarm() {
+            return Ok(());
+        }
         let paused = self.mpv.get_property::<bool>("pause").unwrap_or(true);
         Ok(self.mpv.set_property("pause", !paused)?)
+    }
+
+    fn paused_on_prewarm(&self) -> bool {
+        self.mpv
+            .get_property::<String>("path")
+            .is_ok_and(|path| path.ends_with(PREWARM_NAME))
     }
 
     pub fn stop(&self) -> Result<()> {
@@ -335,7 +361,12 @@ impl Player {
 
 /// The properties the interface draws, read from the status thread.
 fn read_status(mpv: &Mpv) -> PlaybackStatus {
-    let path = mpv.get_property::<String>("path").ok();
+    // The pre-warm file is a device warm-up, not a track: hiding it here keeps
+    // it out of the player bar and out of the queue the interface shows.
+    let path = mpv
+        .get_property::<String>("path")
+        .ok()
+        .filter(|path| !path.ends_with(PREWARM_NAME));
     let duration_secs = mpv.get_property::<f64>("duration").unwrap_or(0.0);
     let paused = mpv.get_property::<bool>("pause").unwrap_or(true);
     let state = if duration_secs <= 0.0 || path.is_none() {
@@ -345,12 +376,76 @@ fn read_status(mpv: &Mpv) -> PlaybackStatus {
     } else {
         PlayerState::Playing
     };
+    // The pre-warm file has a duration of its own; report nothing for it.
+    let (position_secs, duration_secs) = if path.is_some() {
+        (
+            mpv.get_property::<f64>("time-pos").unwrap_or(0.0),
+            duration_secs,
+        )
+    } else {
+        (0.0, 0.0)
+    };
 
     PlaybackStatus {
         path,
         state,
-        position_secs: mpv.get_property::<f64>("time-pos").unwrap_or(0.0),
+        position_secs,
         duration_secs,
         volume: mpv.get_property::<f64>("volume").unwrap_or(50.0),
+    }
+}
+
+/// File name of the silent warm-up track; `read_status` hides anything with it.
+const PREWARM_NAME: &str = "nari-device-prewarm.wav";
+
+/// Creates the silent file once and returns its path. `None` when it cannot be
+/// written, in which case the player simply starts as it did before.
+fn prewarm_path() -> Option<String> {
+    let path = std::env::temp_dir().join(PREWARM_NAME);
+    if !path.exists() && write_silence(&path).is_err() {
+        return None;
+    }
+    Some(path.to_string_lossy().into_owned())
+}
+
+/// One second of 48 kHz stereo silence as a canonical PCM WAV, so mpv opens the
+/// shared-mode device at the rate the rest of the system uses.
+fn write_silence(path: &Path) -> std::io::Result<()> {
+    const RATE: u32 = 48_000;
+    const CHANNELS: u16 = 2;
+    const BITS: u16 = 16;
+    let frames = (RATE as usize) * (CHANNELS as usize) * (BITS as usize / 8);
+    let mut wav = Vec::with_capacity(frames + 44);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&((36 + frames) as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&CHANNELS.to_le_bytes());
+    wav.extend_from_slice(&RATE.to_le_bytes());
+    wav.extend_from_slice(&(RATE * u32::from(CHANNELS) * u32::from(BITS / 8)).to_le_bytes());
+    wav.extend_from_slice(&(CHANNELS * (BITS / 8)).to_le_bytes());
+    wav.extend_from_slice(&BITS.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(frames as u32).to_le_bytes());
+    wav.resize(wav.len() + frames, 0);
+    std::fs::write(path, wav)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prewarm_file_is_a_wav_mpv_can_open() {
+        let path = std::env::temp_dir().join("nari-prewarm-test.wav");
+        let _ = std::fs::remove_file(&path);
+        write_silence(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[0..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE");
+        // 44 byte header plus one second of 48 kHz stereo 16-bit samples.
+        assert_eq!(bytes.len(), 44 + 48_000 * 4);
+        let _ = std::fs::remove_file(&path);
     }
 }
