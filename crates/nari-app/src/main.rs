@@ -221,6 +221,7 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                         // pushing the track out of the bar; the id is scoped so
                         // the two unlabelled sliders stay distinct.
                         let mut changed = false;
+                        let shown = value;
                         ui.with_id("seek", |ui| {
                             changed = ui.slider(
                                 "",
@@ -230,7 +231,12 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                                 SliderOpts::new().show_value(false),
                             );
                         });
-                        if changed {
+                        // The slider rewrites its value through two float
+                        // round-trips, so it reports a change every frame by a
+                        // fraction of a millisecond. Acting on that seeks on
+                        // every frame and restarts the audio output, which is
+                        // heard as constant stutter; a real drag moves far more.
+                        if changed && (value - shown).abs() > 0.2 {
                             state.seek_preview = Some(value);
                             state.seek_to(value as f64);
                         }
