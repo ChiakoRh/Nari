@@ -538,6 +538,51 @@ pub fn song_by_id(db: &Database, song_id: i64) -> Result<Option<Song>> {
         .next())
 }
 
+/// Removes one song from the library and every relation to it. The file on
+/// disk is left alone: "delete" here means "forget", not "erase".
+pub fn delete_song(db: &Database, song_id: i64) -> Result<()> {
+    db.conn
+        .execute("DELETE FROM songs WHERE id = ?1", params![song_id])?;
+    Ok(())
+}
+
+/// Technical detail the tag editor and the song page show but `Song` does not
+/// carry: the audio properties and the listening counts.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SongDetails {
+    pub sample_rate: Option<i64>,
+    pub bit_rate: Option<i64>,
+    pub channels: Option<i64>,
+    pub skip_count: i64,
+    pub file_created_at: i64,
+    pub file_modified_at: i64,
+    pub file_size: i64,
+    pub plays: i64,
+}
+
+pub fn song_details(db: &Database, song_id: i64) -> Result<SongDetails> {
+    let details = db.conn.query_row(
+        "SELECT sample_rate, bit_rate, no_of_channels, skip_count,
+                file_created_at, file_modified_at, file_size,
+                (SELECT count(*) FROM play_history WHERE song_id = songs.id)
+         FROM songs WHERE id = ?1",
+        [song_id],
+        |row| {
+            Ok(SongDetails {
+                sample_rate: row.get(0)?,
+                bit_rate: row.get(1)?,
+                channels: row.get(2)?,
+                skip_count: row.get(3)?,
+                file_created_at: row.get(4)?,
+                file_modified_at: row.get(5)?,
+                file_size: row.get(6)?,
+                plays: row.get(7)?,
+            })
+        },
+    )?;
+    Ok(details)
+}
+
 pub fn album_by_id(db: &Database, album_id: i64) -> Result<Option<Album>> {
     Ok(all_albums(db)?
         .into_iter()

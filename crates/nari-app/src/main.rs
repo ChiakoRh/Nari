@@ -20,7 +20,7 @@ use std::path::Path;
 use nari_core::{scan, Database, DEFAULT_MUSIC_EXTENSIONS};
 use ryuko::{
     icons, App, AppDesc, BoxOpts, ButtonOpts, ButtonVariant, Color, Key, Mods, NavOpts, Size,
-    SliderOpts, TitleBarOpts, ToastOpts, Token, Ui,
+    SliderOpts, TitleBarOpts, Token, Ui,
 };
 
 use crate::state::{Page, State};
@@ -108,6 +108,7 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
         |ui| {
             let song = state.now_playing().cloned();
             let cover_tex = song.as_ref().and_then(|song| state.cover(song));
+            let favorite = song.as_ref().map(|song| (song.id, song.is_favorite));
 
             ui.row(BoxOpts::new().width(Size::Px(280.0)).gap(10.0), |ui| {
                 cover(ui, cover_tex, 56.0, 8.0);
@@ -117,28 +118,38 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                         .height(Size::Px(56.0))
                         .gap(2.0),
                     |ui| {
-                        ui.text(&shorten(
-                            song.as_ref()
-                                .map(|song| song.title.as_str())
-                                .unwrap_or("Nothing playing"),
-                            30,
-                        ));
-                        ui.secondary(&shorten(
-                            &song
-                                .as_ref()
-                                .map(|song| song.artists.join(", "))
-                                .unwrap_or_else(|| "Nari".to_string()),
-                            30,
-                        ));
+                        match &song {
+                            Some(song) => {
+                                if ui.link(&shorten(&song.title, 30)) {
+                                    state.navigate(Page::SongInfo(song.id));
+                                }
+                            }
+                            None => ui.text("Nothing playing"),
+                        }
+                        match &song {
+                            Some(song) => {
+                                let artists = song.artists.join(", ");
+                                if ui.link(&shorten(&artists, 30)) {
+                                    let id = song
+                                        .artists
+                                        .first()
+                                        .and_then(|first| {
+                                            state
+                                                .library
+                                                .artists
+                                                .iter()
+                                                .find(|artist| &artist.name == first)
+                                        })
+                                        .map(|artist| artist.id);
+                                    if let Some(id) = id {
+                                        state.navigate(Page::ArtistInfo(id));
+                                    }
+                                }
+                            }
+                            None => ui.secondary("Nari"),
+                        }
                     },
                 );
-                if let Some(song) = &song {
-                    let song_id = song.id;
-                    let favorite = song.is_favorite;
-                    if widgets::heart(ui, favorite) {
-                        state.toggle_favorite(song_id);
-                    }
-                }
             });
 
             ui.column(
@@ -153,9 +164,20 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                         BoxOpts::new().width(Size::Fill).gap(6.0).pad_xy(0.0, 6.0),
                         |ui| {
                             ui.spacer();
-                            if ui.icon_button(icons::SHUFFLE, ButtonOpts::new().tooltip("Shuffle"))
-                            {
-                                state.queue.shuffle();
+                            let shuffled = state.queue.is_shuffled();
+                            if ui.icon_button(
+                                icons::SHUFFLE,
+                                ButtonOpts::new().selected(shuffled).tooltip(if shuffled {
+                                    "Shuffle on"
+                                } else {
+                                    "Shuffle off"
+                                }),
+                            ) {
+                                if shuffled {
+                                    state.queue.unshuffle();
+                                } else {
+                                    state.queue.shuffle();
+                                }
                                 state.apply_queue();
                             }
                             if ui.icon_button(
@@ -180,7 +202,17 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                             {
                                 state.next();
                             }
-                            if ui.icon_button(icons::REPEAT, ButtonOpts::new().tooltip("Repeat")) {
+                            let repeat = state.repeat;
+                            if ui.icon_button(
+                                icons::REPEAT,
+                                ButtonOpts::new()
+                                    .selected(repeat != nari_core::queue::RepeatMode::Off)
+                                    .tooltip(match repeat {
+                                        nari_core::queue::RepeatMode::Off => "Repeat off",
+                                        nari_core::queue::RepeatMode::All => "Repeat all",
+                                        nari_core::queue::RepeatMode::One => "Repeat one",
+                                    }),
+                            ) {
                                 state.repeat = match state.repeat {
                                     nari_core::queue::RepeatMode::Off => {
                                         nari_core::queue::RepeatMode::All
@@ -193,6 +225,11 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                                     }
                                 };
                                 state.queue.set_repeat(state.repeat);
+                            }
+                            if let Some((song_id, favorite)) = favorite {
+                                if widgets::heart(ui, favorite) {
+                                    state.toggle_favorite(song_id);
+                                }
                             }
                             ui.spacer();
                         },
@@ -325,19 +362,32 @@ fn shortcuts(ui: &mut Ui, state: &mut State) {
     }
 }
 
+/// Notifications sit above the player bar, right aligned, one at a time. CUI's
+/// own toast layer anchors to the window bottom, where the player bar covers
+/// it, so the message is drawn in the layout instead.
 fn toasts(ui: &mut Ui, state: &mut State) {
     let frame = state.frame;
     state
         .toasts
         .retain(|toast| frame.saturating_sub(toast.frame) < 240);
-    let messages: Vec<String> = state
-        .toasts
-        .iter()
-        .map(|toast| toast.text.clone())
-        .collect();
-    for message in messages {
-        ui.toast(&message, ToastOpts::new());
-    }
+    let Some(message) = state.toasts.last().map(|toast| toast.text.clone()) else {
+        return;
+    };
+    ui.row(
+        BoxOpts::new().width(Size::Fill).pad_xy(28.0, 6.0).gap(8.0),
+        |ui| {
+            ui.spacer();
+            ui.boxed(
+                BoxOpts::new()
+                    .width(Size::Px(320.0))
+                    .pad(10.0)
+                    .radius(10.0)
+                    .bg(Color::token(Token::SurfaceRaised))
+                    .border(1.0, Color::token(Token::Border)),
+                |ui| ui.text(&message),
+            );
+        },
+    );
 }
 
 /// Dialogs that are not a page: currently the playlist picker.
@@ -396,6 +446,12 @@ fn parse_page(name: &str) -> Option<Page> {
             .strip_prefix("song-edit-")
             .and_then(|id| id.parse().ok())
             .map(Page::SongEdit)
+            .or_else(|| {
+                key.strip_prefix("song-")
+                    .filter(|rest| !rest.starts_with("edit-"))
+                    .and_then(|id| id.parse().ok())
+                    .map(Page::SongInfo)
+            })
             .or_else(|| {
                 key.strip_prefix("album-")
                     .and_then(|id| id.parse().ok())
@@ -547,6 +603,7 @@ fn main() {
         }
         state.poll_jobs(ui);
         demo_queue(&mut state);
+        state.refresh_lyrics();
         // Debug aid: `NARI_PLAY=1` starts the first library song, so playback
         // cost can be measured without a click.
         if std::env::var("NARI_PLAY").is_ok() && state.frame == 4 && !state.playing {
@@ -605,12 +662,23 @@ fn main() {
                 title_bar(ui, &mut state);
                 ui.row(BoxOpts::new().height(Size::Fill).gap(0.0), |ui| {
                     sidebar(ui, &mut state);
-                    pages::draw(ui, &mut state);
+                    ui.column(
+                        BoxOpts::new().width(Size::Fill).height(Size::Fill).gap(0.0),
+                        |ui| {
+                            ui.row(
+                                BoxOpts::new()
+                                    .width(Size::Fill)
+                                    .height(Size::Grow(1.0))
+                                    .gap(0.0),
+                                |ui| pages::draw(ui, &mut state),
+                            );
+                            toasts(ui, &mut state);
+                        },
+                    );
                 });
                 player_bar(ui, &mut state);
             },
         );
-        toasts(ui, &mut state);
         overlays(ui, &mut state);
         // Debug aid: `NARI_TRACE=1` logs the frame rate, so playback cost can be
         // compared against idle without a profiler.

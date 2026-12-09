@@ -292,12 +292,24 @@ fn row_menu(ui: &mut Ui, id: &str, song: &Song) -> Option<RowAction> {
         if ui.menu_item("Add to playlist", MenuItemOpts::new().icon(icons::LIST)) {
             action = Some(RowAction::AddToPlaylist);
         }
+        if ui.menu_item("Edit tags", MenuItemOpts::new().icon(icons::PENCIL)) {
+            action = Some(RowAction::EditTags);
+        }
         ui.menu_separator();
         if ui.menu_item("Info", MenuItemOpts::new().icon(icons::INFO)) {
             action = Some(RowAction::Info);
         }
         if ui.menu_item("Go to album", MenuItemOpts::new().icon(icons::GRID_3X3)) {
             action = Some(RowAction::Album);
+        }
+        if ui.menu_item("Go to artist", MenuItemOpts::new().icon(icons::USERS)) {
+            action = Some(RowAction::Artist);
+        }
+        if ui.menu_item(
+            "Show in Explorer",
+            MenuItemOpts::new().icon(icons::FOLDER_OPEN),
+        ) {
+            action = Some(RowAction::ShowInExplorer);
         }
         if ui.menu_item("Reparse song", MenuItemOpts::new().icon(icons::REFRESH_CW)) {
             action = Some(RowAction::Reparse);
@@ -311,6 +323,13 @@ fn row_menu(ui: &mut Ui, id: &str, song: &Song) -> Option<RowAction> {
             MenuItemOpts::new().icon(icons::EYE_OFF),
         ) {
             action = Some(RowAction::Blacklist(!song.is_blacklisted));
+        }
+        ui.menu_separator();
+        if ui.menu_item(
+            "Remove from library",
+            MenuItemOpts::new().icon(icons::TRASH_2).danger(true),
+        ) {
+            action = Some(RowAction::Delete);
         }
     });
     action
@@ -349,7 +368,25 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
             // Copy what the row draws before any mutable use of `state`.
             let title = song.title.clone();
             let artists = song.artists.join(", ");
+            let artist_name = song.artists.first().cloned();
+            let artist_id = artist_name.as_deref().and_then(|name| {
+                state
+                    .library
+                    .artists
+                    .iter()
+                    .find(|artist| artist.name == name)
+                    .map(|artist| artist.id)
+            });
             let album = song.album.clone().unwrap_or_default();
+            let album_title = song.album.clone();
+            let album_id = album_title.as_deref().and_then(|title| {
+                state
+                    .library
+                    .albums
+                    .iter()
+                    .find(|album| album.title == title)
+                    .map(|album| album.id)
+            });
             let duration = song.duration_secs;
             let favorite = song.is_favorite;
             let cover_tex = state
@@ -368,16 +405,41 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
                 ui.row(BoxOpts::new().width(Size::Fill).gap(10.0), |ui| {
                     cover(ui, cover_tex, 36.0, 6.0);
                     ui.row(BoxOpts::new().width(Size::Grow(1.0)), |ui| {
-                        if playing_id == Some(song_id) {
-                            ui.label(&shorten_px(&title, 260.0));
-                        } else {
-                            ui.text(&shorten_px(&title, 260.0));
+                        // A link is an interactive component, so it both plays on
+                        // a click and gives the row a widget a right click can
+                        // anchor its menu to.
+                        let clicked = ui.link(&shorten_px(&title, 260.0));
+                        let action =
+                            state.library.song(song_id).cloned().and_then(|song| {
+                                row_menu(ui, &format!("song-menu-{song_id}"), &song)
+                            });
+                        if clicked {
+                            state.play_from(ids, song_id);
+                        }
+                        if let Some(action) = action {
+                            state.apply_row_action(ui, action, song_id, ids);
                         }
                     });
                 });
             });
-            ui.grid_cell_text(&shorten_px(&artists, 150.0));
-            ui.grid_cell_text(&shorten_px(&album, 140.0));
+            ui.grid_cell(|ui| {
+                if let Some(artist_id) = artist_id {
+                    if ui.link(&shorten_px(&artists, 150.0)) {
+                        state.navigate(Page::ArtistInfo(artist_id));
+                    }
+                } else {
+                    ui.text(&shorten_px(&artists, 150.0));
+                }
+            });
+            ui.grid_cell(|ui| {
+                if let Some(album_id) = album_id {
+                    if ui.link(&shorten_px(&album, 140.0)) {
+                        state.navigate(Page::AlbumInfo(album_id));
+                    }
+                } else {
+                    ui.text(&shorten_px(&album, 140.0));
+                }
+            });
             ui.grid_cell_text(&clock(duration));
             ui.grid_cell(|ui| {
                 ui.row(BoxOpts::new().width(Size::Fill), |ui| {
@@ -387,15 +449,6 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
                     }
                 });
             });
-
-            let action = state
-                .library
-                .song(song_id)
-                .cloned()
-                .and_then(|song| row_menu(ui, &format!("song-menu-{song_id}"), &song));
-            if let Some(action) = action {
-                state.apply_row_action(ui, action, song_id, ids);
-            }
 
             if clicked_row {
                 state.play_from(ids, song_id);

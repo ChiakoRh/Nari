@@ -10,6 +10,59 @@ use ryuko::{icons, BoxOpts, ButtonOpts, ButtonVariant, InputOpts, ScrollOpts, Si
 use crate::pages::frame;
 use crate::state::{Page, State};
 use crate::widgets::{artist_picture, clock, count_label, cover, empty, heart, shorten, song_rows};
+use ryuko::{Color, Token};
+
+fn stat(ui: &mut Ui, label: &str, value: &str) {
+    ui.column(BoxOpts::new().gap(2.0), |ui| {
+        ui.secondary(label);
+        ui.text(value);
+    });
+}
+
+fn sample_rate_label(value: Option<i64>) -> String {
+    match value {
+        Some(rate) if rate > 0 => format!("{:.1} kHz", rate as f64 / 1000.0),
+        _ => "-".to_string(),
+    }
+}
+
+fn bitrate_label(value: Option<i64>) -> String {
+    match value {
+        Some(rate) if rate >= 1000 => format!("{} kbps", rate / 1000),
+        _ => "-".to_string(),
+    }
+}
+
+fn size_label(bytes: i64) -> String {
+    if bytes <= 0 {
+        return "-".to_string();
+    }
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    if mb >= 1.0 {
+        format!("{mb:.1} MB")
+    } else {
+        format!("{} KB", (bytes / 1024).max(1))
+    }
+}
+
+/// `YYYY-MM-DD` from a Unix timestamp, using the civil-from-days algorithm so
+/// no date crate is needed for one label.
+fn date_label(unix: i64) -> String {
+    if unix <= 0 {
+        return "-".to_string();
+    }
+    let z = unix / 86400 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
+}
 
 fn detail_header(
     ui: &mut Ui,
@@ -133,42 +186,120 @@ pub fn song(ui: &mut Ui, state: &mut State, id: i64) {
             });
         });
 
+        let details = state
+            .db
+            .as_ref()
+            .and_then(|db| queries::song_details(db, id).ok())
+            .unwrap_or_default();
+        let months = state
+            .db
+            .as_ref()
+            .and_then(|db| queries::monthly_plays(db, id).ok())
+            .unwrap_or_default();
+
         ui.row(BoxOpts::new().width(Size::Fill).gap(24.0), |ui| {
-            ui.column(BoxOpts::new().gap(2.0), |ui| {
-                ui.secondary("Duration");
-                ui.text(&clock(song.duration_secs));
-            });
-            ui.column(BoxOpts::new().gap(2.0), |ui| {
-                ui.secondary("Year");
-                ui.text(
-                    &song
-                        .year
-                        .map(|y| y.to_string())
-                        .unwrap_or_else(|| "-".into()),
-                );
-            });
-            ui.column(BoxOpts::new().gap(2.0), |ui| {
-                ui.secondary("Track");
-                ui.text(
-                    &song
-                        .track_number
-                        .map(|t| t.to_string())
-                        .unwrap_or_else(|| "-".into()),
-                );
-            });
-            ui.column(BoxOpts::new().gap(2.0), |ui| {
-                ui.secondary("Genres");
-                ui.text(&if song.genres.is_empty() {
+            stat(ui, "Duration", &clock(song.duration_secs));
+            stat(ui, "Plays", &details.plays.to_string());
+            stat(ui, "Skips", &details.skip_count.to_string());
+            stat(ui, "Sample rate", &sample_rate_label(details.sample_rate));
+            stat(ui, "Bitrate", &bitrate_label(details.bit_rate));
+            stat(
+                ui,
+                "Channels",
+                &details
+                    .channels
+                    .map(|channels| channels.to_string())
+                    .unwrap_or_else(|| "-".into()),
+            );
+            stat(
+                ui,
+                "Year",
+                &song
+                    .year
+                    .map(|y| y.to_string())
+                    .unwrap_or_else(|| "-".into()),
+            );
+            stat(
+                ui,
+                "Track",
+                &song
+                    .track_number
+                    .map(|t| t.to_string())
+                    .unwrap_or_else(|| "-".into()),
+            );
+        });
+        ui.row(BoxOpts::new().width(Size::Fill).gap(24.0), |ui| {
+            stat(
+                ui,
+                "Genres",
+                &if song.genres.is_empty() {
                     "-".to_string()
                 } else {
                     song.genres.join(", ")
-                });
-            });
-            ui.column(BoxOpts::new().gap(2.0), |ui| {
-                ui.secondary("File");
-                ui.muted(&shorten(&song.path, 70));
-            });
+                },
+            );
+            stat(ui, "Added", &date_label(details.file_created_at));
+            stat(ui, "Modified", &date_label(details.file_modified_at));
+            stat(ui, "Size", &size_label(details.file_size));
         });
+        ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+            ui.secondary("Location");
+            ui.muted(&song.path);
+        });
+
+        ui.separator();
+        ui.heading("Listening activity", 2);
+        if months.is_empty() {
+            ui.secondary("No plays recorded yet.");
+        } else {
+            let recent: Vec<(i64, i64, i64)> = months.iter().rev().take(8).rev().cloned().collect();
+            let max = recent
+                .iter()
+                .map(|(_, _, plays)| *plays)
+                .max()
+                .unwrap_or(1)
+                .max(1);
+            ui.row(
+                BoxOpts::new()
+                    .width(Size::Fill)
+                    .gap(10.0)
+                    .height(Size::Px(120.0)),
+                |ui| {
+                    for (year, month, plays) in &recent {
+                        ui.column(
+                            BoxOpts::new()
+                                .width(Size::Grow(1.0))
+                                .height(Size::Fill)
+                                .gap(4.0),
+                            |ui| {
+                                ui.muted(&plays.to_string());
+                                let bar = (*plays as f32 / max as f32 * 74.0).max(2.0);
+                                ui.row(
+                                    BoxOpts::new().width(Size::Fill).height(Size::Px(80.0)),
+                                    |ui| {
+                                        ui.spacer();
+                                        ui.boxed(
+                                            BoxOpts::new()
+                                                .width(Size::Px(18.0))
+                                                .height(Size::Px(bar))
+                                                .radius(4.0)
+                                                .bg(Color::token(Token::Accent)),
+                                            |_| {},
+                                        );
+                                        ui.spacer();
+                                    },
+                                );
+                                ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                                    ui.spacer();
+                                    ui.muted(&format!("{month:02}/{year}"));
+                                    ui.spacer();
+                                });
+                            },
+                        );
+                    }
+                },
+            );
+        }
 
         ui.separator();
         ui.heading("Lyrics", 2);

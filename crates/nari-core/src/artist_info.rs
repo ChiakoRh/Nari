@@ -328,6 +328,46 @@ pub fn fetch_missing_covers(db: &Database) -> Result<u64> {
     Ok(fetched)
 }
 
+/// Fetches a photo for every artist that still has none. The artist page offers
+/// this for one artist; this runs over the whole library after a scan, because
+/// otherwise a new artist stays a placeholder until someone opens its page.
+pub fn fetch_missing_artist_images(db: &Database) -> Result<u64> {
+    let artists: Vec<(i64, String)> = {
+        let mut statement = db
+            .conn
+            .prepare("SELECT id, name FROM artists WHERE image_path IS NULL ORDER BY id")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    if artists.is_empty() {
+        return Ok(0);
+    }
+    let client = http::client()?;
+    let mut fetched = 0;
+    for (artist_id, name) in artists {
+        let Some(url) = artist_image_url(&client, &name) else {
+            continue;
+        };
+        let Some(bytes) = download(&client, &url) else {
+            continue;
+        };
+        let Some(path) = save_artist_image(artist_id, &bytes) else {
+            continue;
+        };
+        db.conn.execute(
+            "UPDATE artists SET image_path = ?1, updated_at = ?2 WHERE id = ?3",
+            rusqlite::params![
+                path.to_string_lossy().to_string(),
+                crate::db::now_secs(),
+                artist_id
+            ],
+        )?;
+        fetched += 1;
+    }
+    Ok(fetched)
+}
+
 pub fn artist_bio(db: &Database, artist_id: i64) -> Result<Option<String>> {
     let bio = db.conn.query_row(
         "SELECT bio FROM artists WHERE id = ?1",

@@ -28,9 +28,13 @@ pub enum RowAction {
     Favorite,
     Info,
     Album,
+    Artist,
     Reparse,
     Blacklist(bool),
     AddToPlaylist,
+    EditTags,
+    ShowInExplorer,
+    Delete,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,6 +355,19 @@ pub struct State {
 
     pub lyrics: Option<Lyrics>,
     pub lyrics_for: Option<i64>,
+    /// A network lyrics lookup started from the Lyrics page.
+    pub lyrics_rx: Option<std::sync::mpsc::Receiver<(i64, Option<Lyrics>)>>,
+    /// One shot per launch: fill in artist photos that were never fetched.
+    artists_fetched: bool,
+    /// Playback position is written to `resume.json` now and then, and read
+    /// back once the player exists.
+    resume_saved_frame: u64,
+    resume_restored: bool,
+    /// Where a restored track should jump to, applied once mpv knows the
+    /// duration. A seek issued right after `play_index` is dropped because the
+    /// file is still loading.
+    resume_target: Option<f64>,
+    resume_tries: u32,
     /// Song and active line the lyrics list last scrolled to, so a manual
     /// scroll is not pulled back on every frame.
     pub lyrics_anchor: Option<(i64, usize)>,
@@ -416,6 +433,12 @@ impl Default for State {
             frame: 0,
             lyrics: None,
             lyrics_for: None,
+            lyrics_rx: None,
+            artists_fetched: false,
+            resume_saved_frame: 0,
+            resume_restored: false,
+            resume_target: None,
+            resume_tries: 0,
             lyrics_anchor: None,
             tag_form: None,
             add_to_playlist_song: None,
@@ -563,6 +586,92 @@ impl State {
                 };
             }
         }
+
+        if !self.resume_restored {
+            self.resume_restored = true;
+            // The screenshot aid starts from an empty player; a restored pause
+            // point would make every capture show the same old track.
+            if std::env::var_os("NARI_DEMO").is_none() {
+                self.restore_resume();
+            }
+        }
+
+        if !self.artists_fetched
+            && self
+                .library
+                .artists
+                .iter()
+                .any(|artist| artist.image_path.is_none())
+        {
+            self.artists_fetched = true;
+            self.fetch_missing_artist_images();
+        }
+    }
+
+    fn resume_file() -> std::path::PathBuf {
+        nari_core::paths::data_dir().join("resume.json")
+    }
+
+    /// Writes the current track and its position. Called from `sync_player`
+    /// every few seconds, so a crash loses no more than that.
+    fn save_resume(&mut self) {
+        let Some(path) = self.now_path.clone() else {
+            return;
+        };
+        if self.position <= 0.5 {
+            return;
+        }
+        let payload = serde_json::json!({ "path": path, "position": self.position });
+        let _ = std::fs::write(Self::resume_file(), payload.to_string());
+        self.resume_saved_frame = self.frame;
+    }
+
+    /// Puts the remembered track back in the queue, paused where it stopped.
+    /// `resume.json` is a convenience, not library data: a missing or stale
+    /// entry is ignored instead of reported.
+    fn restore_resume(&mut self) {
+        let Ok(text) = std::fs::read_to_string(Self::resume_file()) else {
+            return;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return;
+        };
+        let Some(path) = value.get("path").and_then(|value| value.as_str()) else {
+            return;
+        };
+        let position = value
+            .get("position")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.0);
+        let Some(song) = self
+            .library
+            .songs
+            .iter()
+            .find(|song| song.path == path)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(player) = self.player.as_ref() else {
+            return;
+        };
+        self.queue.load(
+            vec![nari_core::queue::QueueEntry {
+                song_id: song.id,
+                path: song.path.clone(),
+            }],
+            0,
+        );
+        if player.load_queue(&[song.path.as_str()]).is_err() {
+            return;
+        }
+        let _ = player.play_index(0);
+        let _ = player.pause();
+        self.resume_target = Some(position);
+        self.resume_tries = 0;
+        self.position = position;
+        self.now_path = Some(song.path.clone());
+        self.duration = song.duration_secs;
     }
 
     /// Mirrors libmpv into the state the interface draws from.
@@ -576,6 +685,32 @@ impl State {
         self.duration = status.duration_secs;
         self.playing = matches!(status.state, PlayerState::Playing);
         self.now_path = status.path;
+        // mpv reports no duration for a moment after a load starts; the library
+        // row already knows it, so the bar does not flash 0:00.
+        if self.duration <= 0.0 {
+            if let Some(duration) = self.now_playing().map(|song| song.duration_secs) {
+                self.duration = duration;
+            }
+        }
+        if let Some(target) = self.resume_target {
+            if (self.position - target).abs() < 1.5 {
+                self.resume_target = None;
+            } else if self.duration > 0.0 {
+                // A seek issued before mpv finishes loading is dropped, so it
+                // is retried for about two seconds and then given up on.
+                let _ = self.player.as_ref().map(|player| player.seek_to(target));
+                self.resume_tries += 1;
+                if self.resume_tries > 120 {
+                    self.resume_target = None;
+                }
+            }
+        }
+        if self.now_path.is_some()
+            && self.position > 0.5
+            && self.frame.wrapping_sub(self.resume_saved_frame) > 60
+        {
+            self.save_resume();
+        }
 
         self.scrobbler.observe(
             self.now_path.as_deref(),
@@ -601,29 +736,35 @@ impl State {
                 .unwrap_or_else(nari_core::db::now_secs),
         });
         self.discord.update(&self.settings, presence);
+    }
 
-        if self.page == Page::Lyrics || self.page == Page::Fullscreen {
-            let current = self.now_playing().map(|song| {
-                (
-                    song.id,
-                    song.path.clone(),
-                    song.title.clone(),
-                    song.artists.first().cloned(),
-                    song.album.clone(),
-                    song.duration_secs,
-                )
-            });
-            if let Some((id, path, title, artist, album, duration)) = current {
-                if self.lyrics_for != Some(id) {
-                    self.lyrics_for = Some(id);
-                    self.lyrics = nari_core::lyrics::lyrics_for(
-                        std::path::Path::new(&path),
-                        &title,
-                        artist.as_deref().unwrap_or(""),
-                        album.as_deref(),
-                        duration,
-                    );
-                }
+    /// Loads lyrics for the track on screen, once per track. Called after the
+    /// status sync, because the demo pipeline points the bar at its song later
+    /// in the frame.
+    pub fn refresh_lyrics(&mut self) {
+        if self.page != Page::Lyrics && self.page != Page::Fullscreen {
+            return;
+        }
+        let current = self.now_playing().map(|song| {
+            (
+                song.id,
+                song.path.clone(),
+                song.title.clone(),
+                song.artists.first().cloned(),
+                song.album.clone(),
+                song.duration_secs,
+            )
+        });
+        if let Some((id, path, title, artist, album, duration)) = current {
+            if self.lyrics_for != Some(id) {
+                self.lyrics_for = Some(id);
+                self.lyrics = nari_core::lyrics::lyrics_for(
+                    std::path::Path::new(&path),
+                    &title,
+                    artist.as_deref().unwrap_or(""),
+                    album.as_deref(),
+                    duration,
+                );
             }
         }
     }
@@ -755,7 +896,53 @@ impl State {
                     entry.is_blacklisted = value;
                 }
             }
-            RowAction::AddToPlaylist => self.toast("Playlists page: create one first"),
+            RowAction::AddToPlaylist => self.add_to_playlist_song = Some(song_id),
+            RowAction::Artist => {
+                let artist = self
+                    .library
+                    .song(song_id)
+                    .and_then(|song| song.artists.first().cloned());
+                let artist_id = artist.and_then(|artist| {
+                    self.library
+                        .artists
+                        .iter()
+                        .find(|entry| entry.name == artist)
+                        .map(|entry| entry.id)
+                });
+                if let Some(artist_id) = artist_id {
+                    self.navigate(Page::ArtistInfo(artist_id));
+                }
+            }
+            RowAction::EditTags => self.navigate(Page::SongEdit(song_id)),
+            RowAction::ShowInExplorer => {
+                if let Some(path) = self.song_path(song_id) {
+                    #[cfg(windows)]
+                    let _ = std::process::Command::new("explorer")
+                        .arg(format!("/select,{path}"))
+                        .spawn();
+                    #[cfg(not(windows))]
+                    let _ = std::process::Command::new("xdg-open")
+                        .arg(
+                            std::path::Path::new(&path)
+                                .parent()
+                                .unwrap_or(Path::new(".")),
+                        )
+                        .spawn();
+                }
+            }
+            RowAction::Delete => {
+                if let Some(db) = &self.db {
+                    let _ = queries::delete_song(db, song_id);
+                }
+                self.library.songs.retain(|song| song.id != song_id);
+                if self.now_playing().map(|song| song.id) == Some(song_id) {
+                    if let Some(player) = self.player.as_ref() {
+                        let _ = player.stop();
+                    }
+                    self.now_path = None;
+                }
+                self.toast("Removed from the library");
+            }
         }
     }
 
@@ -885,6 +1072,22 @@ impl State {
     }
 
     pub fn poll_jobs(&mut self, ui: &mut ryuko::Ui) {
+        if let Some(rx) = &self.lyrics_rx {
+            match rx.try_recv() {
+                Ok((song_id, lyrics)) => {
+                    self.lyrics_rx = None;
+                    self.lyrics_for = Some(song_id);
+                    self.lyrics = lyrics;
+                    if self.lyrics.is_none() {
+                        self.toast("No online lyrics found");
+                    } else {
+                        self.toast("Lyrics loaded");
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.lyrics_rx = None,
+            }
+        }
         let Some(rx) = &self.job_rx else {
             return;
         };
@@ -930,6 +1133,40 @@ impl State {
             match result {
                 Ok(()) => "Artist info saved".to_string(),
                 Err(error) => format!("Artist info failed: {error}"),
+            }
+        });
+    }
+
+    /// Asks the configured online provider for the current song's lyrics. The
+    /// request runs off the UI thread; `poll_jobs` puts the result in place.
+    pub fn fetch_lyrics_online(&mut self) {
+        let Some(song) = self.now_playing().cloned() else {
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.lyrics_rx = Some(rx);
+        self.toast("Searching lyrics…");
+        std::thread::spawn(move || {
+            let lyrics = nari_core::lyrics::lyrics_for(
+                std::path::Path::new(&song.path),
+                &song.title,
+                song.artists.first().map(String::as_str).unwrap_or(""),
+                song.album.as_deref(),
+                song.duration_secs,
+            );
+            let _ = tx.send((song.id, lyrics));
+        });
+    }
+
+    pub fn fetch_missing_artist_images(&mut self) {
+        self.spawn_job("Fetching artist photos", move || {
+            let result = (|| -> nari_core::Result<u64> {
+                let db = Database::open()?;
+                nari_core::artist_info::fetch_missing_artist_images(&db)
+            })();
+            match result {
+                Ok(count) => format!("Artist photos fetched for {count} artists"),
+                Err(error) => format!("Artist photo fetch failed: {error}"),
             }
         });
     }
