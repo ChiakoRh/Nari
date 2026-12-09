@@ -107,6 +107,12 @@ fn sidebar(ui: &mut Ui, state: &mut State) {
     );
 }
 
+/// A fixed vertical gap. CUI boxes only take symmetric padding, so this is how
+/// a column gets nudged off its centre.
+fn gap(ui: &mut Ui, height: f32) {
+    ui.row(BoxOpts::new().height(Size::Px(height)), |_| {});
+}
+
 fn player_bar(ui: &mut Ui, state: &mut State) {
     ui.row(
         BoxOpts::new()
@@ -155,55 +161,76 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                 BoxOpts::new()
                     .width(Size::Grow(1.0))
                     .height(Size::Fill)
-                    .gap(4.0),
+                    .pad_xy(0.0, 4.0),
                 |ui| {
-                    ui.spacer();
-                    ui.row(BoxOpts::new().width(Size::Fill).gap(6.0), |ui| {
-                        ui.spacer();
-                        if ui.icon_button(icons::SHUFFLE, ButtonOpts::new().tooltip("Shuffle")) {
-                            state.queue.shuffle();
-                            state.apply_queue();
-                        }
-                        if ui.icon_button(icons::SKIP_BACK, ButtonOpts::new().tooltip("Previous")) {
-                            state.previous();
-                        }
-                        let icon = if state.playing {
-                            icons::PAUSE
-                        } else {
-                            icons::PLAY
-                        };
-                        if ui.icon_button(icon, ButtonOpts::new().variant(ButtonVariant::Primary)) {
-                            state.play_pause();
-                        }
-                        if ui.icon_button(icons::SKIP_FORWARD, ButtonOpts::new().tooltip("Next")) {
-                            state.next();
-                        }
-                        if ui.icon_button(icons::REPEAT, ButtonOpts::new().tooltip("Repeat")) {
-                            state.repeat = match state.repeat {
-                                nari_core::queue::RepeatMode::Off => {
-                                    nari_core::queue::RepeatMode::All
-                                }
-                                nari_core::queue::RepeatMode::All => {
-                                    nari_core::queue::RepeatMode::One
-                                }
-                                nari_core::queue::RepeatMode::One => {
-                                    nari_core::queue::RepeatMode::Off
-                                }
+                    // The row's own padding drops the transport a few pixels
+                    // below the bar's centre, toward the seek row.
+                    ui.row(
+                        BoxOpts::new().width(Size::Fill).gap(6.0).pad_xy(0.0, 6.0),
+                        |ui| {
+                            ui.spacer();
+                            if ui.icon_button(icons::SHUFFLE, ButtonOpts::new().tooltip("Shuffle"))
+                            {
+                                state.queue.shuffle();
+                                state.apply_queue();
+                            }
+                            if ui.icon_button(
+                                icons::SKIP_BACK,
+                                ButtonOpts::new().tooltip("Previous"),
+                            ) {
+                                state.previous();
+                            }
+                            let icon = if state.playing {
+                                icons::PAUSE
+                            } else {
+                                icons::PLAY
                             };
-                            state.queue.set_repeat(state.repeat);
-                        }
-                        ui.spacer();
-                    });
+                            if ui.icon_button(
+                                icon,
+                                ButtonOpts::new().variant(ButtonVariant::Primary),
+                            ) {
+                                state.play_pause();
+                            }
+                            if ui
+                                .icon_button(icons::SKIP_FORWARD, ButtonOpts::new().tooltip("Next"))
+                            {
+                                state.next();
+                            }
+                            if ui.icon_button(icons::REPEAT, ButtonOpts::new().tooltip("Repeat")) {
+                                state.repeat = match state.repeat {
+                                    nari_core::queue::RepeatMode::Off => {
+                                        nari_core::queue::RepeatMode::All
+                                    }
+                                    nari_core::queue::RepeatMode::All => {
+                                        nari_core::queue::RepeatMode::One
+                                    }
+                                    nari_core::queue::RepeatMode::One => {
+                                        nari_core::queue::RepeatMode::Off
+                                    }
+                                };
+                                state.queue.set_repeat(state.repeat);
+                            }
+                            ui.spacer();
+                        },
+                    );
+                    ui.spacer();
                     ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
                         ui.muted(&clock(state.position));
                         let mut value = state.seek_preview.unwrap_or(state.position as f32);
-                        if ui.slider(
-                            " ",
-                            &mut value,
-                            0.0,
-                            state.duration.max(1.0) as f32,
-                            SliderOpts::new().show_value(false),
-                        ) {
+                        // An empty label hides the slider's title row, which was
+                        // pushing the track out of the bar; the id is scoped so
+                        // the two unlabelled sliders stay distinct.
+                        let mut changed = false;
+                        ui.with_id("seek", |ui| {
+                            changed = ui.slider(
+                                "",
+                                &mut value,
+                                0.0,
+                                state.duration.max(1.0) as f32,
+                                SliderOpts::new().show_value(false),
+                            );
+                        });
+                        if changed {
                             state.seek_preview = Some(value);
                             state.seek_to(value as f64);
                         }
@@ -214,11 +241,10 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                         }
                         ui.muted(&clock(state.duration));
                     });
-                    ui.spacer();
                 },
             );
 
-            ui.column(BoxOpts::new().height(Size::Fill).gap(2.0), |ui| {
+            ui.column(BoxOpts::new().height(Size::Fill), |ui| {
                 ui.spacer();
                 ui.row(BoxOpts::new().gap(6.0), |ui| {
                     let icon = if state.muted {
@@ -234,13 +260,17 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                         }
                     }
                     let mut volume = state.volume as f32;
-                    if ui.slider(
-                        "  ",
-                        &mut volume,
-                        0.0,
-                        100.0,
-                        SliderOpts::new().show_value(false).width(Size::Px(90.0)),
-                    ) {
+                    let mut changed = false;
+                    ui.with_id("volume", |ui| {
+                        changed = ui.slider(
+                            "",
+                            &mut volume,
+                            0.0,
+                            100.0,
+                            SliderOpts::new().show_value(false).width(Size::Px(90.0)),
+                        );
+                    });
+                    if changed {
                         state.set_volume(volume as f64);
                     }
                     ui.row(
@@ -259,7 +289,8 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                         state.navigate(Page::Fullscreen);
                     }
                 });
-                ui.spacer();
+                // Lifts the whole cluster above the bar's centre.
+                gap(ui, 18.0);
             });
         },
     );

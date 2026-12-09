@@ -8,9 +8,12 @@
 
 use nari_core::ipc::Song;
 use ryuko::{
-    icons, AvatarOpts, BoxOpts, ButtonOpts, ButtonVariant, CardOpts, Color, EmptyOpts, GridColumn,
-    GridOpts, GridState, ImageOpts, MenuItemOpts, SelectOpts, Size, TextAlign, Texture, Token, Ui,
+    icons, AvatarOpts, BoxOpts, ButtonOpts, Canvas, CanvasOpts, CardOpts, Color, EmptyOpts,
+    GridColumn, GridOpts, GridState, ImageOpts, MenuItemOpts, Rect, SelectOpts, Size, TextAlign,
+    Texture, Token, Ui,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 
 use crate::state::{Filter, Library, Page, RowAction, Sort, SortField, State};
 
@@ -112,24 +115,137 @@ pub fn artist_picture(ui: &mut Ui, name: &str, texture: Option<Texture>, size: f
     }
 }
 
+/// A state shared with the canvas painter, which runs after layout.
+#[derive(Clone, Copy, Default)]
+struct HeartLook {
+    hovered: bool,
+    pressed: bool,
+    focused: bool,
+}
+
 pub fn heart(ui: &mut Ui, active: bool) -> bool {
     // A filled chip reads as a selected filter; Nora and Nari keep the button
-    // plain and only tint the glyph.
-    ui.icon_button(
-        icons::HEART,
-        ButtonOpts::new()
-            .variant(ButtonVariant::Ghost)
-            .color(if active {
-                Color::token(Token::Danger)
+    // plain and only fill the glyph. CUI ships the heart as a stroke-only
+    // glyph, so the button is a canvas: a saved track is filled with two
+    // halves, and the canvas paints its own hover, press and focus states.
+    let color = if active {
+        Color::token(Token::Danger)
+    } else {
+        Color::token(Token::TextSecondary)
+    };
+    let hover = Color::token(Token::Hover);
+    let pressed = Color::token(Token::Active);
+    let ring = Color::token(Token::FocusRing);
+    let name = if active { "heart-on" } else { "heart-off" };
+    let look = Rc::new(Cell::new(HeartLook {
+        focused: ui.focus_visible(ui.make_id(name)),
+        ..HeartLook::default()
+    }));
+    let painter = look.clone();
+    let result = ui.canvas(
+        name,
+        Size::Px(HEART_BUTTON),
+        Size::Px(HEART_BUTTON),
+        CanvasOpts::new().focusable(true),
+        move |canvas| {
+            let rect = canvas.rect();
+            let look = painter.get();
+            if look.pressed {
+                canvas.fill_rect(rect, 10.0, pressed);
+            } else if look.hovered {
+                canvas.fill_rect(rect, 10.0, hover);
+            }
+            let icon = Rect {
+                x: rect.x + (rect.w - HEART_GLYPH) / 2.0,
+                y: rect.y + (rect.h - HEART_GLYPH) / 2.0,
+                w: HEART_GLYPH,
+                h: HEART_GLYPH,
+            };
+            if active {
+                fill_heart(canvas, icon, color);
             } else {
-                Color::token(Token::TextSecondary)
-            })
-            .tooltip(if active {
-                "Remove from favorites"
-            } else {
-                "Favorite"
-            }),
-    )
+                canvas.icon(icons::HEART, icon, HEART_GLYPH, color);
+            }
+            if look.focused {
+                canvas.stroke_rect(rect, 10.0, ring, 2.0);
+            }
+        },
+    );
+    look.set(HeartLook {
+        hovered: result.hovered,
+        pressed: result.pressed,
+        focused: ui.focus_visible(ui.make_id(name)),
+    });
+    result.clicked
+}
+
+const HEART_BUTTON: f32 = 36.0;
+const HEART_GLYPH: f32 = 16.0;
+
+/// The left half of the Lucide heart outline, in the glyph's 24 unit box, from
+/// the notch at the top to the point at the bottom. A heart is not convex, so
+/// the filled shape is painted as two convex halves.
+const HEART_HALF: [(f32, f32); 21] = [
+    (0.5, 0.2083),
+    (0.4695, 0.1805),
+    (0.4399, 0.159),
+    (0.4103, 0.1432),
+    (0.3798, 0.1327),
+    (0.3475, 0.1268),
+    (0.3125, 0.125),
+    (0.2615, 0.1307),
+    (0.2131, 0.1477),
+    (0.1696, 0.175),
+    (0.1333, 0.2113),
+    (0.106, 0.2547),
+    (0.0891, 0.3032),
+    (0.0833, 0.3542),
+    (0.0883, 0.4002),
+    (0.1019, 0.4427),
+    (0.1224, 0.482),
+    (0.1481, 0.5184),
+    (0.1774, 0.552),
+    (0.2083, 0.5833),
+    (0.5, 0.875),
+];
+
+fn fill_heart(canvas: &mut Canvas, icon: Rect, color: Color) {
+    // The canvas can draw rectangles, lines and circles but no polygon, so the
+    // outline is filled with horizontal strips clipped to the shape.
+    let points: Vec<(f32, f32)> = HEART_HALF
+        .iter()
+        .map(|(u, v)| (icon.x + u * icon.w, icon.y + v * icon.h))
+        .collect();
+    let axis = icon.x + icon.w / 2.0;
+    let top = points.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+    let bottom = points.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
+    let step = 0.35;
+    let mut y = top + step / 2.0;
+    while y < bottom {
+        let mut low = f32::INFINITY;
+        let mut high = f32::NEG_INFINITY;
+        for i in 0..points.len() {
+            let (x0, y0) = points[i];
+            let (x1, y1) = points[(i + 1) % points.len()];
+            if (y0 <= y && y1 > y) || (y1 <= y && y0 > y) {
+                let x = x0 + (y - y0) / (y1 - y0) * (x1 - x0);
+                low = low.min(x);
+                high = high.max(x);
+            }
+        }
+        if low.is_finite() {
+            // Both lobes keep their own span, so the notch at the top stays open.
+            let thickness = step + 0.15;
+            canvas.line((low, y), (high, y), thickness, color);
+            canvas.line(
+                (2.0 * axis - low, y),
+                (2.0 * axis - high, y),
+                thickness,
+                color,
+            );
+        }
+        y += step;
+    }
 }
 
 fn row_menu(ui: &mut Ui, id: &str, song: &Song) -> Option<RowAction> {
