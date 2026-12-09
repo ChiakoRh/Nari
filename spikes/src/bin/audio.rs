@@ -22,6 +22,8 @@ fn main() {
         .and_then(|value| value.parse().ok())
         .unwrap_or(6.0);
     let buffer = std::env::var("NARI_AUDIO_BUFFER").unwrap_or_else(|_| "0.3".to_string());
+    // Test runs are measurements, so keep them nearly silent on the speakers.
+    let volume = std::env::var("NARI_VOLUME").unwrap_or_else(|_| "1".to_string());
     let log_path = std::env::temp_dir().join("nari-audio.log");
     let log = log_path.to_string_lossy().to_string();
     let _ = std::fs::remove_file(&log_path);
@@ -34,7 +36,7 @@ fn main() {
         init.set_option("vid", "no")?;
         init.set_option("audio-display", "no")?;
         init.set_option("force-window", "no")?;
-        init.set_option("volume", "50")?;
+        init.set_option("volume", volume.as_str())?;
         let _ = init.set_option("audio-buffer", buffer.as_str());
         let _ = init.set_option("replaygain-clip", "yes");
         // Extra options for experiments: `NARI_MPV_OPTS=key=value;key=value`.
@@ -56,21 +58,42 @@ fn main() {
         }
     };
 
-    let started = Instant::now();
-    if let Err(error) = mpv.command("loadfile", &[path.as_str(), "replace"]) {
-        println!("loadfile fail: {error}");
-        return;
+    // `NARI_PREWARM=<ms>` loads the file paused, waits, then starts. That splits
+    // the start latency into device open (paid during the pause) and the rest.
+    let prewarm: u64 = std::env::var("NARI_PREWARM")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    let mut play_at = Instant::now();
+    let mut load = Duration::ZERO;
+    if prewarm > 0 {
+        let _ = mpv.set_property("pause", true);
+        if let Err(error) = mpv.command("loadfile", &[path.as_str(), "replace"]) {
+            println!("loadfile fail: {error}");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(prewarm));
+        play_at = Instant::now();
+    } else {
+        let started = Instant::now();
+        if let Err(error) = mpv.command("loadfile", &[path.as_str(), "replace"]) {
+            println!("loadfile fail: {error}");
+            return;
+        }
+        load = started.elapsed();
     }
-    let load = started.elapsed();
 
     let mut first = None;
     let mut wall_start = Instant::now();
     let mut pos_start = 0.0;
-    while started.elapsed().as_secs_f64() < seconds {
+    if prewarm > 0 {
+        let _ = mpv.set_property("pause", false);
+    }
+    while play_at.elapsed().as_secs_f64() < seconds {
         while mpv.wait_event(0.0).is_some() {}
         let pos = mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
         if first.is_none() && pos > 0.02 {
-            first = Some(started.elapsed());
+            first = Some(play_at.elapsed());
             wall_start = Instant::now();
             pos_start = pos;
         }

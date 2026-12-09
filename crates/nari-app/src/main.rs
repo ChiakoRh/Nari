@@ -490,6 +490,10 @@ fn main() {
         // cost can be measured without a click.
         if std::env::var("NARI_PLAY").is_ok() && state.frame == 4 && !state.playing {
             if let Some(id) = state.library.songs.first().map(|song| song.id) {
+                // Barely audible: these runs are measurements, not listening.
+                if let Some(player) = state.player.as_ref() {
+                    let _ = player.set_volume(1.0);
+                }
                 let ids: Vec<i64> = state.library.songs.iter().map(|song| song.id).collect();
                 state.play_from(&ids, id);
             }
