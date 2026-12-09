@@ -117,6 +117,14 @@ CREATE TABLE IF NOT EXISTS playlists (
 );
 CREATE INDEX IF NOT EXISTS idx_playlists_name_ci ON playlists(name_ci);
 
+CREATE TABLE IF NOT EXISTS smart_playlists (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    rules TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_smart_playlists_name ON smart_playlists(name COLLATE NOCASE);
+
 CREATE TABLE IF NOT EXISTS play_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,

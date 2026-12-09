@@ -110,6 +110,13 @@ impl Scrobbler {
         }
     }
 
+    /// Unix time the current track started, for the Rich Presence timestamp.
+    pub fn started_at(&self) -> Option<i64> {
+        self.listening
+            .as_ref()
+            .map(|listening| listening.started_at)
+    }
+
     /// Called every frame with the player's current file. The library lookup
     /// only runs when the file actually changes, so this costs nothing while a
     /// track plays. `path` is `None` while stopped, which ends the track.

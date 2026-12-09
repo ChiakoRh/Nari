@@ -169,6 +169,8 @@ pub struct Settings {
     /// hands out. Empty until the user signs in.
     pub lastfm_key: Option<String>,
     pub discord_rpc: bool,
+    /// Discord application id; Rich Presence only runs once it is set.
+    pub discord_client_id: Option<String>,
     pub verbose_logs: bool,
     pub manual_proxy: Option<String>,
     pub keyboard_shortcuts: BTreeMap<String, String>,
@@ -271,6 +273,7 @@ impl Default for Settings {
             lastfm_now_playing: false,
             lastfm_key: None,
             discord_rpc: false,
+            discord_client_id: None,
             verbose_logs: false,
             manual_proxy: None,
             keyboard_shortcuts,

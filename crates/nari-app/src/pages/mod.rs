@@ -49,5 +49,6 @@ pub fn draw(ui: &mut Ui, state: &mut State) {
         Page::GenreInfo(id) => details::genre(ui, state, id),
         Page::FolderInfo(id) => details::folder(ui, state, id),
         Page::PlaylistInfo(id) => details::playlist(ui, state, id),
+        Page::Smart(id) => details::smart(ui, state, id),
     }
 }

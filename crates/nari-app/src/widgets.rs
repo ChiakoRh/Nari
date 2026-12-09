@@ -521,6 +521,43 @@ pub fn playlist_tile(
     }
 }
 
+pub fn smart_tile(
+    ui: &mut Ui,
+    state: &mut State,
+    playlist: &nari_core::smart::SmartPlaylist,
+    width: f32,
+) {
+    let clicked = ui.card(
+        CardOpts::new()
+            .id(format!("smart-card-{}", playlist.id))
+            .hoverable(true)
+            .width(Size::Px(width))
+            .height(Size::Px(width + 74.0))
+            .pad(8.0)
+            .gap(6.0),
+        |ui| {
+            // No cover: the rules are the identity, so the tile carries the
+            // filter glyph on the surface tone instead of artwork.
+            ui.column(
+                BoxOpts::new()
+                    .width(Size::Px(width - 16.0))
+                    .height(Size::Px(width - 16.0))
+                    .pad((width - 16.0 - 40.0) / 2.0)
+                    .bg(Color::token(Token::SurfaceRaised))
+                    .radius(8.0),
+                |ui| {
+                    ui.icon(icons::FILTER, 40.0, Color::token(Token::TextMuted));
+                },
+            );
+            ui.text(&shorten(&playlist.name, 22));
+            ui.muted(&shorten(&playlist.describe(), 30));
+        },
+    );
+    if clicked {
+        state.navigate(Page::Smart(playlist.id));
+    }
+}
+
 pub fn genre_tile(ui: &mut Ui, state: &mut State, genre: &nari_core::ipc::Genre, width: f32) {
     let clicked = ui.card(
         CardOpts::new()

@@ -2,6 +2,8 @@
 
 //! Nari, a desktop music player.
 
+mod discord;
+mod hotkeys;
 mod pages;
 mod scrobble;
 mod state;
@@ -510,6 +512,18 @@ fn main() {
         theme::load_fonts(ui, &mut state);
         state.load(ui);
         state.sync_player();
+        while let Ok(key) = state.media.try_recv() {
+            match key {
+                crate::hotkeys::MediaKey::PlayPause => state.play_pause(),
+                crate::hotkeys::MediaKey::Next => state.next(),
+                crate::hotkeys::MediaKey::Previous => state.previous(),
+                crate::hotkeys::MediaKey::Stop => {
+                    if state.playing {
+                        state.play_pause();
+                    }
+                }
+            }
+        }
         // Screenshot aid: `NARI_THEME=light` pins the mode after settings load.
         if let Ok(choice) = std::env::var("NARI_THEME") {
             state.theme = match choice.as_str() {

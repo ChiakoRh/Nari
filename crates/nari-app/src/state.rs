@@ -56,6 +56,7 @@ pub enum Page {
     GenreInfo(i64),
     FolderInfo(i64),
     PlaylistInfo(i64),
+    Smart(i64),
 }
 
 impl Page {
@@ -96,6 +97,7 @@ impl Page {
             Self::GenreInfo(_) => "Genre",
             Self::FolderInfo(_) => "Folder",
             Self::PlaylistInfo(_) => "Playlist",
+            Self::Smart(_) => "Smart playlist",
         }
     }
 
@@ -109,6 +111,7 @@ impl Page {
             Self::GenreInfo(_) => Self::Genres,
             Self::FolderInfo(_) => Self::Folders,
             Self::PlaylistInfo(_) => Self::Playlists,
+            Self::Smart(_) => Self::Playlists,
             Self::Favorites | Self::History => Self::Playlists,
             Self::Queue | Self::Lyrics | Self::Fullscreen => Self::Home,
             other => other,
@@ -233,6 +236,7 @@ pub struct Library {
     pub genres: Vec<Genre>,
     pub folders: Vec<Folder>,
     pub playlists: Vec<Playlist>,
+    pub smart: Vec<nari_core::smart::SmartPlaylist>,
     pub recent: Vec<Song>,
     pub most_played: Vec<Song>,
     pub loaded: bool,
@@ -257,6 +261,10 @@ impl Library {
 
     pub fn playlist(&self, id: i64) -> Option<&Playlist> {
         self.playlists.iter().find(|playlist| playlist.id == id)
+    }
+
+    pub fn smart(&self, id: i64) -> Option<&nari_core::smart::SmartPlaylist> {
+        self.smart.iter().find(|playlist| playlist.id == id)
     }
 
     pub fn folder(&self, id: i64) -> Option<&Folder> {
@@ -288,6 +296,9 @@ pub struct State {
     pub theme: ryuko::ThemeChoice,
 
     pub player: Option<Player>,
+    /// Presses from the hardware media keys, pumped on their own thread.
+    pub media: std::sync::mpsc::Receiver<crate::hotkeys::MediaKey>,
+    pub discord: crate::discord::Discord,
     pub queue: Queue,
     pub playing: bool,
     pub position: f64,
@@ -313,7 +324,14 @@ pub struct State {
     pub search_tab: i32,
     pub settings_tab: i32,
     pub lastfm_key: ryuko::TextBuffer,
+    pub discord_id: ryuko::TextBuffer,
     pub new_playlist: ryuko::TextBuffer,
+    pub smart_name: ryuko::TextBuffer,
+    pub smart_value: ryuko::TextBuffer,
+    pub smart_field: i32,
+    pub smart_op: i32,
+    pub smart_rules: Vec<nari_core::smart::Rule>,
+    pub smart_dialog: bool,
     pub job_rx: Option<std::sync::mpsc::Receiver<String>>,
     pub export_picker: bool,
     pub import_picker: bool,
@@ -352,6 +370,8 @@ impl Default for State {
             scrobbler: crate::scrobble::Scrobbler::start(),
             theme: ryuko::ThemeChoice::System,
             player: None,
+            media: crate::hotkeys::spawn(),
+            discord: crate::discord::Discord::start(),
             queue: Queue::new(),
             playing: false,
             position: 0.0,
@@ -372,7 +392,14 @@ impl Default for State {
             search_tab: 0,
             settings_tab: 0,
             lastfm_key: ryuko::TextBuffer::new(""),
+            discord_id: ryuko::TextBuffer::new(""),
             new_playlist: ryuko::TextBuffer::new(""),
+            smart_name: ryuko::TextBuffer::new(""),
+            smart_value: ryuko::TextBuffer::new(""),
+            smart_field: 0,
+            smart_op: 0,
+            smart_rules: Vec::new(),
+            smart_dialog: false,
             job_rx: None,
             export_picker: false,
             import_picker: false,
@@ -455,6 +482,7 @@ impl State {
                 self.library.genres = queries::all_genres(&db).unwrap_or_default();
                 self.library.folders = queries::all_folders(&db).unwrap_or_default();
                 self.library.playlists = queries::all_playlists(&db).unwrap_or_default();
+                self.library.smart = nari_core::smart::all(&db).unwrap_or_default();
                 self.library.recent = queries::recently_played(&db, 30).unwrap_or_default();
                 self.library.most_played = queries::most_played(&db, 30).unwrap_or_default();
                 self.settings = Settings::load(&db).unwrap_or_default();
@@ -465,6 +493,9 @@ impl State {
                         .clone()
                         .unwrap_or_default()
                         .replace('\n', " | "),
+                );
+                self.discord_id = ryuko::TextBuffer::new(
+                    &self.settings.discord_client_id.clone().unwrap_or_default(),
                 );
                 self.db = Some(db);
             }
@@ -556,6 +587,17 @@ impl State {
                     .cloned()
             },
         );
+
+        let presence = self.now_playing().map(|song| crate::discord::Presence {
+            title: song.title.clone(),
+            artist: song.artists.join(", "),
+            album: song.album.clone().unwrap_or_default(),
+            started_at: self
+                .scrobbler
+                .started_at()
+                .unwrap_or_else(nari_core::db::now_secs),
+        });
+        self.discord.update(&self.settings, presence);
 
         if self.page == Page::Lyrics || self.page == Page::Fullscreen {
             let current = self.now_playing().map(|song| {
@@ -808,6 +850,7 @@ impl State {
         self.library.genres = queries::all_genres(db).unwrap_or_default();
         self.library.folders = queries::all_folders(db).unwrap_or_default();
         self.library.playlists = queries::all_playlists(db).unwrap_or_default();
+        self.library.smart = nari_core::smart::all(db).unwrap_or_default();
         self.library.recent = queries::recently_played(db, 30).unwrap_or_default();
         self.library.most_played = queries::most_played(db, 30).unwrap_or_default();
         self.song_grid = GridState::new(self.library.songs.len());

@@ -312,6 +312,154 @@ pub fn move_in_playlist(db: &Database, playlist_id: i64, from: usize, to: usize)
 
 /// Writes an extended M3U. Song paths are absolute because the file may be
 /// opened from anywhere; players that ignore `#EXTINF` still get a plain list.
+/// Songs matching every rule of a smart playlist. The SQL is assembled from a
+/// fixed clause per field and operator, and the user's text is always a bound
+/// parameter, so a rule value cannot inject SQL.
+pub fn smart_songs(db: &Database, rules: &[crate::smart::Rule]) -> Result<Vec<Song>> {
+    use crate::smart::{Field, Op};
+
+    let mut sql = String::from(SONG_SELECT);
+    sql.push_str(" WHERE s.is_blacklisted = 0");
+    let mut values: Vec<String> = Vec::new();
+    for rule in rules {
+        let clause = match (rule.field, rule.op) {
+            (Field::Title, Op::Contains) => " AND s.title LIKE '%' || ? || '%'",
+            (Field::Title, Op::Is) => " AND s.title_ci = lower(?)",
+            (Field::Title, Op::AtLeast | Op::AtMost) => "",
+            (Field::Artist, Op::Contains) => {
+                " AND EXISTS (SELECT 1 FROM artists_songs xa
+                   JOIN artists x ON x.id = xa.artist_id
+                   WHERE xa.song_id = s.id AND x.name LIKE '%' || ? || '%')"
+            }
+            (Field::Artist, Op::Is) => {
+                " AND EXISTS (SELECT 1 FROM artists_songs xa
+                   JOIN artists x ON x.id = xa.artist_id
+                   WHERE xa.song_id = s.id AND x.name_ci = lower(?))"
+            }
+            (Field::Album, Op::Contains) => {
+                " AND EXISTS (SELECT 1 FROM album_songs xa
+                   JOIN albums x ON x.id = xa.album_id
+                   WHERE xa.song_id = s.id AND x.title LIKE '%' || ? || '%')"
+            }
+            (Field::Album, Op::Is) => {
+                " AND EXISTS (SELECT 1 FROM album_songs xa
+                   JOIN albums x ON x.id = xa.album_id
+                   WHERE xa.song_id = s.id AND x.title_ci = lower(?))"
+            }
+            (Field::Genre, Op::Contains | Op::Is) => {
+                " AND EXISTS (SELECT 1 FROM genres_songs xa
+                   JOIN genres x ON x.id = xa.genre_id
+                   WHERE xa.song_id = s.id AND x.name_ci LIKE '%' || lower(?) || '%')"
+            }
+            (Field::Year, Op::AtLeast) => " AND s.year >= CAST(? AS INTEGER)",
+            (Field::Year, Op::AtMost) => " AND s.year <= CAST(? AS INTEGER)",
+            (Field::Year, Op::Is) => " AND s.year = CAST(? AS INTEGER)",
+            (Field::Favorite, Op::Is) => {
+                let wanted = matches!(
+                    rule.value.trim().to_ascii_lowercase().as_str(),
+                    "yes" | "true" | "1" | ""
+                );
+                // Booleans come from the interface, not from the rule text, so
+                // the clause is fixed and needs no parameter.
+                sql.push_str(if wanted {
+                    " AND s.is_favorite = 1"
+                } else {
+                    " AND s.is_favorite = 0"
+                });
+                continue;
+            }
+            // An operator the field does not support matches nothing rather
+            // than silently dropping the rule and over-matching.
+            _ => " AND 0",
+        };
+        sql.push_str(clause);
+        if !clause.is_empty() {
+            values.push(rule.value.clone());
+        }
+    }
+    sql.push_str(" ORDER BY s.title_ci, s.id");
+
+    let mut statement = db.conn.prepare(&sql)?;
+    let rows = statement.query_map(rusqlite::params_from_iter(values.iter()), map_song)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+#[cfg(test)]
+mod smart_tests {
+    use super::*;
+    use crate::smart::{Field, Op, Rule};
+
+    fn seeded(name: &str) -> Database {
+        let dir = std::env::temp_dir().join(format!("nari-smart-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = Database::open_at(&dir.join("test.db")).unwrap();
+        for (index, (title, year, favorite)) in [
+            ("Blue Train", Some(1957_i64), 1_i64),
+            ("Kind of Blue", Some(1959), 0),
+            ("Giant Steps", Some(1959), 1),
+            ("No Year", None, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            db.conn
+                .execute(
+                    "INSERT INTO songs (path, title, title_ci, year, is_favorite,
+                                       is_blacklisted_updated_at, is_favorite_updated_at,
+                                       file_created_at, file_modified_at, created_at, updated_at)
+                     VALUES (?1, ?2, lower(?2), ?3, ?4, 0, 0, 0, 0, 0, 0)",
+                    params![format!("C:/music/{index}.mp3"), title, year, favorite],
+                )
+                .unwrap();
+        }
+        db
+    }
+
+    fn rule(field: Field, op: Op, value: &str) -> Rule {
+        Rule {
+            field,
+            op,
+            value: value.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_rule_filters_the_library() {
+        let db = seeded("year");
+        let songs = smart_songs(&db, &[rule(Field::Year, Op::AtMost, "1958")]).unwrap();
+        assert_eq!(songs.len(), 1);
+        assert_eq!(songs[0].title, "Blue Train");
+    }
+
+    #[test]
+    fn rules_combine_with_and() {
+        let db = seeded("and");
+        let songs = smart_songs(
+            &db,
+            &[
+                rule(Field::Year, Op::AtLeast, "1958"),
+                rule(Field::Favorite, Op::Is, "yes"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(songs.len(), 1);
+        assert_eq!(songs[0].title, "Giant Steps");
+    }
+
+    #[test]
+    fn a_title_rule_matches_a_substring() {
+        let db = seeded("title");
+        let songs = smart_songs(&db, &[rule(Field::Title, Op::Contains, "blue")]).unwrap();
+        assert_eq!(songs.len(), 2);
+    }
+
+    #[test]
+    fn no_rules_means_every_song() {
+        let db = seeded("all");
+        assert_eq!(smart_songs(&db, &[]).unwrap().len(), 4);
+    }
+}
+
 pub fn export_playlist(db: &Database, playlist_id: i64, path: &std::path::Path) -> Result<usize> {
     let songs = playlist_songs(db, playlist_id)?;
     let mut output = String::from("#EXTM3U\n");

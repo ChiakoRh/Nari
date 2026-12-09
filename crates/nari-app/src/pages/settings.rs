@@ -769,11 +769,38 @@ fn accounts(ui: &mut Ui, state: &mut State) {
             ui,
             4,
             "Rich presence",
-            "Shows the track and cover in your Discord profile.",
+            "Shows the playing track in your Discord profile.",
             &mut state.settings.discord_rpc,
         ) {
             state.save_settings();
         }
+        divider(ui);
+        option(
+            ui,
+            "Application ID",
+            "From the Discord developer portal. Presence stays off until it is set.",
+            |ui| {
+                ui.input(
+                    "discord-id",
+                    &mut state.discord_id,
+                    InputOpts::new().placeholder("application id"),
+                );
+                if ui.button("Save", ButtonOpts::new()) {
+                    let raw = state.discord_id.as_str().trim().to_string();
+                    if raw.is_empty() {
+                        state.settings.discord_client_id = None;
+                        state.save_settings();
+                        state.toast("Discord presence disabled");
+                    } else if raw.chars().all(|c| c.is_ascii_digit()) {
+                        state.settings.discord_client_id = Some(raw);
+                        state.save_settings();
+                        state.toast("Discord application id saved");
+                    } else {
+                        state.toast("The application id is a number");
+                    }
+                }
+            },
+        );
     });
 }
 

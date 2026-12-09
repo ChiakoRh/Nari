@@ -16,6 +16,7 @@ pub mod queries;
 pub mod queue;
 pub mod scan;
 pub mod settings;
+pub mod smart;
 pub mod stats;
 pub mod tags;
 

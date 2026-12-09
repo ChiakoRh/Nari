@@ -4,15 +4,17 @@
 //! favorites and history.
 
 use nari_core::queries;
+use nari_core::smart::{Field, Op, Rule};
 use ryuko::{
-    icons, BoxOpts, ButtonOpts, ButtonVariant, InputOpts, ScrollOpts, SelectOpts, Size, Ui,
+    icons, BoxOpts, ButtonOpts, ButtonVariant, DialogOpts, InputOpts, ScrollOpts, SelectOpts, Size,
+    Ui,
 };
 
 use crate::pages::frame;
 use crate::state::{Page, SortField, State};
 use crate::widgets::{
     album_tile, arrange, artist_tile, count_label, empty, genre_tile, page_header, playlist_tile,
-    song_rows, sort_filter_bar, tile_rows,
+    smart_tile, song_rows, sort_filter_bar, tile_rows,
 };
 
 fn toolbar(ui: &mut Ui, state: &mut State, ids: &[i64], fields: &[(SortField, &str)]) {
@@ -258,6 +260,125 @@ pub fn folders(ui: &mut Ui, state: &mut State) {
     });
 }
 
+/// Builder for a smart playlist: name, then field/operator/value triples that
+/// all have to match.
+fn smart_dialog(ui: &mut Ui, state: &mut State) {
+    let mut open = state.smart_dialog;
+    ui.dialog(
+        "New smart playlist",
+        &mut open,
+        DialogOpts::new().description("A song appears when it matches every rule."),
+        |ui| {
+            ui.input(
+                "smart-name",
+                &mut state.smart_name,
+                InputOpts::new().placeholder("Playlist name"),
+            );
+            ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                let fields: Vec<&str> = Field::ALL.iter().map(|field| field.label()).collect();
+                let index = state.smart_field.clamp(0, fields.len() as i32 - 1);
+                ui.select(
+                    "smart-field",
+                    &fields,
+                    &mut state.smart_field,
+                    SelectOpts::new(),
+                );
+                let field = Field::ALL[index as usize];
+                // A year is a number and a favourite is a flag, so those fields
+                // only accept the operators that mean something for them.
+                let ops: &[&str] = if field == Field::Year {
+                    &["is", "at least", "at most"]
+                } else if field == Field::Favorite {
+                    &["is"]
+                } else {
+                    &["contains", "is"]
+                };
+                state.smart_op = state.smart_op.clamp(0, ops.len() as i32 - 1);
+                ui.select("smart-op", ops, &mut state.smart_op, SelectOpts::new());
+                ui.spacer();
+            });
+            let field = Field::ALL[state.smart_field.clamp(0, 5) as usize];
+            if field == Field::Favorite {
+                ui.muted("Favourite songs are picked by the heart, so no value is needed.");
+            } else {
+                ui.input(
+                    "smart-value",
+                    &mut state.smart_value,
+                    InputOpts::new().placeholder(if field == Field::Year {
+                        "year"
+                    } else {
+                        "value"
+                    }),
+                );
+            }
+            if ui.button("Add rule", ButtonOpts::new().icon(icons::PLUS)) {
+                let op = match field {
+                    Field::Year => match state.smart_op {
+                        1 => Op::AtLeast,
+                        2 => Op::AtMost,
+                        _ => Op::Is,
+                    },
+                    Field::Favorite => Op::Is,
+                    _ => match state.smart_op {
+                        1 => Op::Is,
+                        _ => Op::Contains,
+                    },
+                };
+                let value = if field == Field::Favorite {
+                    String::new()
+                } else {
+                    state.smart_value.as_str().trim().to_string()
+                };
+                if !value.is_empty() || field == Field::Favorite {
+                    state.smart_rules.push(Rule { field, op, value });
+                    state.smart_value = ryuko::TextBuffer::new("");
+                } else {
+                    state.toast("A rule needs a value");
+                }
+            }
+            let rules = state.smart_rules.clone();
+            for (index, rule) in rules.iter().enumerate() {
+                ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                    ui.muted(&format!(
+                        "{} {} {}",
+                        rule.field.label(),
+                        rule.op.label(),
+                        rule.value
+                    ));
+                    ui.spacer();
+                    if ui.icon_button(icons::X, ButtonOpts::new().tooltip("Remove rule")) {
+                        state.smart_rules.remove(index);
+                    }
+                });
+            }
+            ui.dialog_footer(|ui| {
+                if ui.button("Cancel", ButtonOpts::new()) {
+                    state.smart_dialog = false;
+                }
+                if ui.button("Create", ButtonOpts::new().variant(ButtonVariant::Primary)) {
+                    let name = state.smart_name.as_str().trim().to_string();
+                    if name.is_empty() {
+                        state.toast("Give the playlist a name");
+                        return;
+                    }
+                    let rules = state.smart_rules.clone();
+                    if let Some(db) = &state.db {
+                        if nari_core::smart::create(db, &name, &rules).is_ok() {
+                            state.library.smart = nari_core::smart::all(db).unwrap_or_default();
+                        }
+                    }
+                    state.smart_name = ryuko::TextBuffer::new("");
+                    state.smart_value = ryuko::TextBuffer::new("");
+                    state.smart_rules.clear();
+                    state.smart_dialog = false;
+                    state.toast("Smart playlist created");
+                }
+            });
+        },
+    );
+    state.smart_dialog = open;
+}
+
 pub fn playlists(ui: &mut Ui, state: &mut State) {
     frame(ui, |ui| {
         page_header(
@@ -289,7 +410,29 @@ pub fn playlists(ui: &mut Ui, state: &mut State) {
             if ui.button("History", ButtonOpts::new().icon(icons::HISTORY)) {
                 state.navigate(Page::History);
             }
+            if ui.button("New smart playlist", ButtonOpts::new().icon(icons::FILTER)) {
+                state.smart_dialog = true;
+            }
         });
+
+        smart_dialog(ui, state);
+
+        if !state.library.smart.is_empty() {
+            ui.secondary("Smart playlists");
+            let smart = state.library.smart.clone();
+            tile_rows(
+                ui,
+                "smart-grid",
+                smart.len(),
+                5,
+                248.0,
+                Size::Fit,
+                |ui, index| {
+                    let playlist = smart[index].clone();
+                    smart_tile(ui, state, &playlist, 170.0);
+                },
+            );
+        }
 
         let playlists = state.library.playlists.clone();
         if playlists.is_empty() {
