@@ -17,8 +17,6 @@ pub enum TrayCommand {
     PlayPause,
     Next,
     Previous,
-    Show,
-    Quit,
 }
 
 type Hwnd = *mut c_void;
@@ -26,6 +24,7 @@ type Hicon = *mut c_void;
 type Hmenu = *mut c_void;
 type WndProc = extern "system" fn(Hwnd, u32, usize, isize) -> isize;
 
+const WM_NULL: u32 = 0x0000;
 const WM_CLOSE: u32 = 0x0010;
 const WM_QUIT: u32 = 0x0012;
 const WM_LBUTTONUP: u32 = 0x0202;
@@ -184,6 +183,23 @@ fn wide(text: &str) -> Vec<u16> {
 fn send(command: TrayCommand) {
     if let Some(sender) = SENDER.get() {
         let _ = sender.send(command);
+    }
+    wake();
+}
+
+/// Nudges the UI thread. Commands are drained from the frame loop, and CUI
+/// blocks inside `GetMessage` while the window is hidden, so a queued command
+/// would sit there until the next unrelated event without this.
+fn wake() {
+    #[cfg(target_os = "windows")]
+    {
+        let main = MAIN_WINDOW.load(Ordering::Relaxed) as Hwnd;
+        if !main.is_null() {
+            // SAFETY: the handle is the main window this module subclassed.
+            unsafe {
+                PostMessageW(main, WM_NULL, 0, 0);
+            }
+        }
     }
 }
 
@@ -378,7 +394,7 @@ extern "system" fn tray_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize)
     if msg == WM_APP_TRAY {
         let event = (lparam & 0xFFFF) as u32;
         match event {
-            WM_LBUTTONUP | WM_LBUTTONDBLCLK => send(TrayCommand::Show),
+            WM_LBUTTONUP | WM_LBUTTONDBLCLK => show_main(),
             WM_RBUTTONUP => {
                 // SAFETY: the menu is ours and freed in this arm.
                 unsafe {
@@ -427,19 +443,10 @@ unsafe fn show_menu(hwnd: Hwnd, _id: usize) {
         1 => send(TrayCommand::PlayPause),
         2 => send(TrayCommand::Next),
         3 => send(TrayCommand::Previous),
-        4 => send(TrayCommand::Show),
-        5 => {
-            let main = MAIN_WINDOW.load(Ordering::Relaxed) as Hwnd;
-            if !main.is_null() {
-                let old = OLD_PROC.swap(0, Ordering::Relaxed);
-                if old != 0 {
-                    SetWindowLongPtrW(main, GWLP_WNDPROC, old);
-                }
-                // The tray thread does not pump the main window's queue, so
-                // the click is posted and the UI thread closes itself.
-                send(TrayCommand::Quit);
-            }
-        }
+        // Show and Quit are done here rather than queued: they have to work
+        // while the UI thread is asleep in `GetMessage`.
+        4 => show_main(),
+        5 => request_quit(),
         _ => {}
     }
 }

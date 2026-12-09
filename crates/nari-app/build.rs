@@ -51,8 +51,8 @@ FILETYPE 0x1
 "#
         );
 
-        let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"))
-            .join("nari.rc");
+        let out =
+            std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("nari.rc");
         std::fs::write(&out, rc).expect("write resource script");
         let _ = embed_resource::compile(&out, embed_resource::NONE);
     }
