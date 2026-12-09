@@ -266,7 +266,7 @@ fn fill_heart(canvas: &mut Canvas, icon: Rect, color: Color) {
     }
 }
 
-fn row_menu(ui: &mut Ui, id: &str, song: &Song) -> Option<RowAction> {
+pub(crate) fn row_menu(ui: &mut Ui, id: &str, song: &Song) -> Option<RowAction> {
     let mut action = None;
     ui.context_menu(id, |ui| {
         if ui.menu_item("Play", MenuItemOpts::new().icon(icons::PLAY)) {

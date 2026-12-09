@@ -53,6 +53,9 @@ const LR_LOADFROMFILE: u32 = 0x10;
 static MAIN_WINDOW: AtomicIsize = AtomicIsize::new(0);
 static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+/// Set by the tray's Quit and never cleared: the settings sync rewrites
+/// `CLOSE_TO_TRAY` on every frame, so it cannot carry a one-shot request.
+static QUITTING: AtomicBool = AtomicBool::new(false);
 static SENDER: OnceLock<Sender<TrayCommand>> = OnceLock::new();
 
 #[repr(C)]
@@ -242,14 +245,13 @@ pub fn show_main() {
 
 /// Closes the main window even when close-to-tray is on.
 pub fn request_quit() {
-    CLOSE_TO_TRAY.store(false, Ordering::Relaxed);
+    QUITTING.store(true, Ordering::Relaxed);
     #[cfg(target_os = "windows")]
     {
         let main = MAIN_WINDOW.load(Ordering::Relaxed) as Hwnd;
         if !main.is_null() {
             // SAFETY: the handle is the main window this module subclassed.
             unsafe {
-                ShowWindow(main, SW_SHOW);
                 PostMessageW(main, WM_CLOSE, 0, 0);
             }
         }
@@ -455,7 +457,8 @@ unsafe fn show_menu(hwnd: Hwnd, _id: usize) {
 /// says so, otherwise hands the message back to CUI.
 #[cfg(target_os = "windows")]
 extern "system" fn main_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize {
-    if msg == WM_CLOSE && CLOSE_TO_TRAY.load(Ordering::Relaxed) {
+    if msg == WM_CLOSE && !QUITTING.load(Ordering::Relaxed) && CLOSE_TO_TRAY.load(Ordering::Relaxed)
+    {
         // SAFETY: `hwnd` is the window this procedure was installed on.
         unsafe {
             ShowWindow(hwnd, SW_HIDE);

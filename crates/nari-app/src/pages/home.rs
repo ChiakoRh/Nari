@@ -7,7 +7,7 @@ use ryuko::{icons, BadgeOpts, BoxOpts, CardOpts, Color, ScrollOpts, Size, Token,
 
 use crate::pages::frame;
 use crate::state::{Page, State};
-use crate::widgets::{album_tile, artist_tile, cover, shorten};
+use crate::widgets::{album_tile, artist_tile, cover, row_menu, shorten};
 
 fn special_card(
     ui: &mut Ui,
@@ -74,7 +74,21 @@ fn special_card(
 fn quick_row(ui: &mut Ui, state: &mut State, song: &Song, ids: &[i64]) {
     let texture = state.cover(song);
     let song_id = song.id;
-    let clicked = ui.card(
+    let title = shorten(&song.title, 30);
+    let artists = shorten(&song.artists.join(", "), 30);
+    let duration = crate::widgets::clock(song.duration_secs);
+    let artist_id = song.artists.first().and_then(|name| {
+        state
+            .library
+            .artists
+            .iter()
+            .find(|artist| &artist.name == name)
+            .map(|artist| artist.id)
+    });
+    let mut play_clicked = false;
+    let mut artist_clicked = None;
+    let mut action = None;
+    let card_clicked = ui.card(
         CardOpts::new()
             .id(format!("home-quick-{song_id}"))
             .hoverable(true)
@@ -86,14 +100,35 @@ fn quick_row(ui: &mut Ui, state: &mut State, song: &Song, ids: &[i64]) {
             ui.row(BoxOpts::new().width(Size::Fill).gap(12.0), |ui| {
                 cover(ui, texture, 48.0, 6.0);
                 ui.column(BoxOpts::new().width(Size::Grow(1.0)).gap(1.0), |ui| {
-                    ui.label(&shorten(&song.title, 30));
-                    ui.muted(&shorten(&song.artists.join(", "), 30));
+                    // The title link is interactive, so CUI anchors the row menu
+                    // to it; the card alone reports a click and nothing else.
+                    play_clicked = ui.link(&title);
+                    action = state
+                        .library
+                        .song(song_id)
+                        .cloned()
+                        .and_then(|song| row_menu(ui, &format!("home-menu-{song_id}"), &song));
+                    match artist_id {
+                        Some(id) => {
+                            if ui.link(&artists) {
+                                artist_clicked = Some(id);
+                            }
+                        }
+                        None => ui.muted(&artists),
+                    }
                 });
-                ui.muted(&crate::widgets::clock(song.duration_secs));
+                ui.muted(&duration);
             });
         },
     );
-    if clicked {
+    if let Some(action) = action {
+        state.apply_row_action(ui, action, song_id, ids);
+    }
+    if let Some(id) = artist_clicked {
+        state.navigate(Page::ArtistInfo(id));
+        return;
+    }
+    if card_clicked || play_clicked {
         state.play_from(ids, song_id);
     }
 }
