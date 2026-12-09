@@ -23,6 +23,7 @@ pub struct Player {
     status: Arc<Mutex<PlaybackStatus>>,
     stop: Arc<AtomicBool>,
     poller: Option<JoinHandle<()>>,
+    load_mark: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Drop for Player {
@@ -47,13 +48,20 @@ impl Player {
             init.set_option("audio-display", "no")?;
             init.set_option("force-window", "no")?;
             init.set_option("volume", "50")?;
-            // mpv holds the first samples until this buffer is full, so a large
-            // value is heard as a delay before a track starts. 0.3 s keeps some
-            // slack for a busy two-core machine without the wait.
+            // Measured here: the first audible sample arrives about 200 ms after
+            // `loadfile` (device open plus the first decode) and that barely
+            // moves between 0.1 and 0.6 s, while no value underran even with
+            // three CPU hogs running. 0.3 s keeps slack without adding wait.
             let _ = init.set_option("audio-buffer", "0.3");
             // ReplayGain without this boosts loud masters past full scale, which
             // is heard as crackle rather than as volume.
             let _ = init.set_option("replaygain-clip", "yes");
+            // `NARI_MPV_LOG=<path>` writes mpv's own log, which is how an audio
+            // device problem is told apart from a decode problem.
+            if let Ok(path) = std::env::var("NARI_MPV_LOG") {
+                let _ = init.set_option("log-file", path.as_str());
+                let _ = init.set_option("msg-level", "all=v");
+            }
             Ok(())
         })?;
 
@@ -65,15 +73,28 @@ impl Player {
             volume: 50.0,
         }));
         let stop = Arc::new(AtomicBool::new(false));
+        // Set when a track is handed to mpv, so the poller can report how long
+        // the first audible sample took to arrive.
+        let load_mark: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
         // A client handle has its own event queue, so reading properties from
         // this thread never drains the events the interface polls.
         let watcher = mpv.create_client(Some("nari-status"))?;
         let poller = {
             let status = status.clone();
             let stop = stop.clone();
+            let load_mark = load_mark.clone();
             std::thread::spawn(move || {
+                let mut heard = false;
                 while !stop.load(Ordering::Relaxed) {
                     let next = read_status(&watcher);
+                    if next.position_secs > 0.0 && !heard {
+                        heard = true;
+                        if let Some(mark) = *load_mark.lock().unwrap_or_else(|e| e.into_inner()) {
+                            log::info!("first audio after {:?}", mark.elapsed());
+                        }
+                    } else if next.position_secs == 0.0 {
+                        heard = false;
+                    }
                     if let Ok(mut slot) = status.lock() {
                         *slot = next;
                     }
@@ -90,23 +111,37 @@ impl Player {
             status,
             stop,
             poller: Some(poller),
+            load_mark,
         })
     }
 
     pub fn play(&self, path: &Path) -> Result<()> {
         let path = path.to_string_lossy();
+        // `loadfile` blocks the caller until mpv's core has opened the file. The
+        // interface calls this from the frame loop, so the wait is logged: if it
+        // grows, the start of a track is holding up the next paint.
+        let started = Instant::now();
         self.mpv.command("loadfile", &[&path, "replace"])?;
+        log::info!("loadfile took {:?}", started.elapsed());
+        *self.load_mark.lock().unwrap_or_else(|e| e.into_inner()) = Some(started);
         self.mpv.set_property("pause", false)?;
         Ok(())
     }
 
     /// Load a whole queue so mpv can keep the gap between tracks at zero.
     pub fn load_queue(&self, paths: &[impl AsRef<Path>]) -> Result<()> {
+        let started = Instant::now();
         for (index, path) in paths.iter().enumerate() {
             let path = path.as_ref().to_string_lossy();
             let flag = if index == 0 { "replace" } else { "append" };
             self.mpv.command("loadfile", &[&path, flag])?;
         }
+        log::info!(
+            "load_queue {} entries took {:?}",
+            paths.len(),
+            started.elapsed()
+        );
+        *self.load_mark.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         self.mpv.set_property("pause", false)?;
         Ok(())
     }
@@ -114,7 +149,9 @@ impl Player {
     /// Jump to a queue entry without reloading the queue, so gapless and the
     /// rest of the list survive.
     pub fn play_index(&self, index: usize) -> Result<()> {
+        let started = Instant::now();
         self.mpv.set_property("playlist-pos", index as i64)?;
+        log::info!("play_index took {:?}", started.elapsed());
         self.mpv.set_property("pause", false)?;
         Ok(())
     }
