@@ -2,6 +2,10 @@
 
 //! Nari, a desktop music player.
 
+// Release builds are windowed; debug keeps the console so `RUST_LOG` output and
+// `--scan` stay visible.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod discord;
 mod hotkeys;
 mod pages;

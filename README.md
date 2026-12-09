@@ -7,6 +7,7 @@
 ### A native music player for Windows
 
 ![Platform](https://img.shields.io/badge/platform-Windows-2b2b31?style=for-the-badge)
+![Status](https://img.shields.io/badge/status-beta-e8a33d?style=for-the-badge)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-ec6076?style=for-the-badge)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-f0f0f2?style=for-the-badge)
 
@@ -20,6 +21,10 @@
 ---
 
 ## Why Nari
+
+> **Nari is in early beta.** The player works and the library survives updates,
+> but expect rough edges, missing corners and the occasional crash. Bug reports
+> are welcome; back up your tags before editing them in bulk.
 
 Most desktop players either run a whole browser to draw a list of songs, or ask
 you to manage a media server. Nari does neither. It is a single native window
