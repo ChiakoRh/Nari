@@ -503,39 +503,47 @@ pub fn load_fonts(ui: &mut Ui, state: &mut crate::state::State) {
         None
     };
 
+    // A bundled Japanese face makes a title look the same on every machine,
+    // and Noto Sans JP reads better at row size than Yu Gothic.
+    let bundled_jp = bundled("NotoSansJP-Regular.ttf");
+    let jp_for = |platform: &str| bundled_jp.clone().unwrap_or_else(|| platform.to_string());
+
     // (regular, bold, CJK fallback). The bundled pair wins when it is there.
-    let mut candidates: Vec<(String, String, &str)> = Vec::new();
+    let mut candidates: Vec<(String, String, String)> = Vec::new();
     if let (Some(regular), Some(bold)) = (
         bundled("Poppins-Regular.ttf"),
         bundled("Poppins-SemiBold.ttf"),
     ) {
-        candidates.push((regular, bold, "C:\\Windows\\Fonts\\YuGothR.ttc"));
+        candidates.push((regular, bold, jp_for("C:\\Windows\\Fonts\\YuGothR.ttc")));
     }
     candidates.extend([
         (
             "C:\\Windows\\Fonts\\segoeui.ttf".to_string(),
             "C:\\Windows\\Fonts\\segoeuib.ttf".to_string(),
-            "C:\\Windows\\Fonts\\YuGothR.ttc",
+            jp_for("C:\\Windows\\Fonts\\YuGothR.ttc"),
         ),
         (
             "/System/Library/Fonts/Helvetica.ttc".to_string(),
             "/System/Library/Fonts/Helvetica.ttc".to_string(),
-            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            jp_for("/System/Library/Fonts/Hiragino Sans GB.ttc"),
         ),
         (
             "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf".to_string(),
             "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf".to_string(),
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            jp_for("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
         ),
     ]);
-    for (regular, bold, cjk) in &candidates {
-        let font = ui.load_font_file(regular);
+    for (regular_path, bold_path, cjk_path) in &candidates {
+        let font = ui.load_font_file(regular_path);
         if font.is_none() {
             continue;
         }
-        let medium = ui.load_font_file(bold);
-        let cjk = ui.load_font_file(cjk);
+        let medium = ui.load_font_file(bold_path);
+        let cjk = ui.load_font_file(cjk_path);
         if !cjk.is_none() {
+            // Which face actually won decides whether a shipped build still
+            // needs the system font, so name both files.
+            log::info!("fonts: body {regular_path}, fallback {cjk_path}");
             ui.add_font_fallback(font, cjk);
             if !medium.is_none() {
                 ui.add_font_fallback(medium, cjk);
