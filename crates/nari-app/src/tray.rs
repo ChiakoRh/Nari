@@ -341,24 +341,35 @@ unsafe fn run() {
 
 #[cfg(target_os = "windows")]
 unsafe fn tray_icon() -> Hicon {
-    // The executable carries no icon resource yet, so a file next to it wins
-    // and the stock application icon is the fallback.
+    // Same lookup as the bundled fonts: beside the executable for a shipped
+    // build, the workspace root under `cargo run`, then a bare `nari.ico`.
+    let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
-        let path = exe.with_file_name("nari.ico");
-        if path.exists() {
-            let icon = LoadImageW(
-                std::ptr::null_mut(),
-                wide(&path.to_string_lossy()).as_ptr(),
-                IMAGE_ICON,
-                0,
-                0,
-                LR_LOADFROMFILE,
-            );
-            if !icon.is_null() {
-                return icon;
-            }
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("resources").join("nari.ico"));
+            candidates.push(dir.join("nari.ico"));
         }
     }
+    candidates.push(std::path::PathBuf::from("resources").join("nari.ico"));
+    for path in candidates {
+        if !path.exists() {
+            continue;
+        }
+        let wide_path = wide(&path.to_string_lossy());
+        let icon = LoadImageW(
+            std::ptr::null_mut(),
+            wide_path.as_ptr(),
+            IMAGE_ICON,
+            0,
+            0,
+            LR_LOADFROMFILE,
+        );
+        if !icon.is_null() {
+            log::info!("tray: icon from {}", path.display());
+            return icon;
+        }
+    }
+    log::warn!("tray: no nari.ico found, using the stock application icon");
     LoadIconW(std::ptr::null_mut(), IDI_APPLICATION as *const u16)
 }
 
