@@ -1,0 +1,26 @@
+libmpv-2.dll, licence notice
+============================
+
+The file `libmpv-2.dll` shipped next to nari.exe is the official x86_64 LGPL
+build of libmpv 0.42.0, unmodified, downloaded from
+
+    https://github.com/mpv-player/mpv/releases/tag/v0.42.0
+
+SHA-256 of the release archive:
+    8e5f77430efc53ef175804ba6618527e3af0448a0dcabf04d3cc72659d1a6fce
+
+The DLL is licensed under the GNU Lesser General Public License, version 2.1 or
+later. The corresponding source code is available from the URL above and from
+    https://github.com/mpv-player/mpv
+
+Nari links against it dynamically, so the library can be replaced with another
+compatible build by overwriting `libmpv-2.dll`.
+
+mpv itself is GPL-2.0-or-later; this build is configured as LGPL, which is why
+it can be distributed with a GPL-3.0-or-later application.
+
+The rest of the licences:
+
+    Nari                      GPL-3.0-or-later, see LICENSE
+    Poppins                   SIL OFL 1.1, resources/fonts/LICENSE-Poppins.txt
+    Noto Sans JP              SIL OFL 1.1, resources/fonts/OFL-NotoSansJP.txt
