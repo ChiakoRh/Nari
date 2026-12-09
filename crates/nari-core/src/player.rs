@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use libmpv2::Mpv;
@@ -14,6 +17,21 @@ pub struct Player {
     sleep_until: Option<Instant>,
     a_point: Option<f64>,
     b_point: Option<f64>,
+    /// Filled by `poll_status` on its own thread. Every `get_property` is a
+    /// synchronous round trip to mpv's core thread, so reading five of them
+    /// per frame starved both the player and the interface.
+    status: Arc<Mutex<PlaybackStatus>>,
+    stop: Arc<AtomicBool>,
+    poller: Option<JoinHandle<()>>,
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(poller) = self.poller.take() {
+            let _ = poller.join();
+        }
+    }
 }
 
 impl Player {
@@ -29,21 +47,49 @@ impl Player {
             init.set_option("audio-display", "no")?;
             init.set_option("force-window", "no")?;
             init.set_option("volume", "50")?;
-            // WASAPI in shared mode drops out as soon as another thread holds
-            // the CPU longer than the buffer. The default 0.2 s is short for a
-            // two-core machine that also paints its interface.
-            let _ = init.set_option("audio-buffer", "0.6");
+            // mpv holds the first samples until this buffer is full, so a large
+            // value is heard as a delay before a track starts. 0.3 s keeps some
+            // slack for a busy two-core machine without the wait.
+            let _ = init.set_option("audio-buffer", "0.3");
             // ReplayGain without this boosts loud masters past full scale, which
             // is heard as crackle rather than as volume.
             let _ = init.set_option("replaygain-clip", "yes");
             Ok(())
         })?;
 
+        let status = Arc::new(Mutex::new(PlaybackStatus {
+            path: None,
+            state: PlayerState::Stopped,
+            position_secs: 0.0,
+            duration_secs: 0.0,
+            volume: 50.0,
+        }));
+        let stop = Arc::new(AtomicBool::new(false));
+        // A client handle has its own event queue, so reading properties from
+        // this thread never drains the events the interface polls.
+        let watcher = mpv.create_client(Some("nari-status"))?;
+        let poller = {
+            let status = status.clone();
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let next = read_status(&watcher);
+                    if let Ok(mut slot) = status.lock() {
+                        *slot = next;
+                    }
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+            })
+        };
+
         Ok(Self {
             mpv,
             sleep_until: None,
             a_point: None,
             b_point: None,
+            status,
+            stop,
+            poller: Some(poller),
         })
     }
 
@@ -185,24 +231,16 @@ impl Player {
     }
 
     pub fn status(&self) -> PlaybackStatus {
-        let path = self.mpv.get_property::<String>("path").ok();
-        let duration_secs = self.mpv.get_property::<f64>("duration").unwrap_or(0.0);
-        let paused = self.mpv.get_property::<bool>("pause").unwrap_or(true);
-        let state = if duration_secs <= 0.0 || path.is_none() {
-            PlayerState::Stopped
-        } else if paused {
-            PlayerState::Paused
-        } else {
-            PlayerState::Playing
-        };
-
-        PlaybackStatus {
-            path,
-            state,
-            position_secs: self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0),
-            duration_secs,
-            volume: self.volume(),
-        }
+        self.status
+            .lock()
+            .map(|status| status.clone())
+            .unwrap_or_else(|_| PlaybackStatus {
+                path: None,
+                state: PlayerState::Stopped,
+                position_secs: 0.0,
+                duration_secs: 0.0,
+                volume: 50.0,
+            })
     }
 
     pub fn at_end(&self) -> bool {
@@ -253,5 +291,27 @@ impl Player {
         }
 
         events
+    }
+}
+
+/// The properties the interface draws, read from the status thread.
+fn read_status(mpv: &Mpv) -> PlaybackStatus {
+    let path = mpv.get_property::<String>("path").ok();
+    let duration_secs = mpv.get_property::<f64>("duration").unwrap_or(0.0);
+    let paused = mpv.get_property::<bool>("pause").unwrap_or(true);
+    let state = if duration_secs <= 0.0 || path.is_none() {
+        PlayerState::Stopped
+    } else if paused {
+        PlayerState::Paused
+    } else {
+        PlayerState::Playing
+    };
+
+    PlaybackStatus {
+        path,
+        state,
+        position_secs: mpv.get_property::<f64>("time-pos").unwrap_or(0.0),
+        duration_secs,
+        volume: mpv.get_property::<f64>("volume").unwrap_or(50.0),
     }
 }
