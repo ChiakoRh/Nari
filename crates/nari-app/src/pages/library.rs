@@ -43,12 +43,26 @@ fn toolbar(ui: &mut Ui, state: &mut State, ids: &[i64], fields: &[(SortField, &s
 
 pub fn songs(ui: &mut Ui, state: &mut State) {
     frame(ui, |ui| {
-        page_header(
-            ui,
-            "Songs",
-            &count_label(state.library.songs.len(), "song", "songs"),
+        // Arrange before the header and toolbar so "Play all" and the count
+        // both follow the active filter instead of the whole library.
+        let arranged = arrange(
+            &state.library,
+            state.library.songs.clone(),
+            state.sort,
+            state.filter,
         );
-        let ids: Vec<i64> = state.library.songs.iter().map(|song| song.id).collect();
+        let ids: Vec<i64> = arranged.iter().map(|song| song.id).collect();
+        let total = state.library.songs.len();
+        let subtitle = if ids.len() == total {
+            count_label(total, "song", "songs")
+        } else {
+            format!(
+                "{} of {}",
+                count_label(ids.len(), "song", "songs"),
+                count_label(total, "song", "songs")
+            )
+        };
+        page_header(ui, "Songs", &subtitle);
         toolbar(
             ui,
             state,
@@ -64,13 +78,6 @@ pub fn songs(ui: &mut Ui, state: &mut State) {
             ],
         );
 
-        let arranged = arrange(
-            &state.library,
-            state.library.songs.clone(),
-            state.sort,
-            state.filter,
-        );
-        let ids: Vec<i64> = arranged.iter().map(|song| song.id).collect();
         if ids.is_empty() {
             empty(
                 ui,

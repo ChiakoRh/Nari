@@ -67,124 +67,134 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                 BoxOpts::new().width(Size::Fill).height(Size::Grow(1.0)),
                 |ui| {
                     ui.spacer();
-                    ui.column(BoxOpts::new().width(Size::Px(460.0)).gap(12.0), |ui| {
-                        ui.row(BoxOpts::new().width(Size::Fill), |ui| {
-                            ui.spacer();
-                            cover(ui, texture, 360.0, 18.0);
-                            ui.spacer();
-                        });
-
-                        ui.row(BoxOpts::new().width(Size::Fill), |ui| {
-                            ui.spacer();
-                            ui.column(BoxOpts::new().gap(2.0), |ui| {
-                                ui.heading(&shorten(&song.title, 40), 2);
-                                ui.secondary(&shorten(&song.artists.join(", "), 44));
+                    // The cover block is a fixed width, so it has to be centred
+                    // by hand; a plain column pins it to the left edge.
+                    ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                        ui.spacer();
+                        ui.column(BoxOpts::new().width(Size::Px(460.0)).gap(12.0), |ui| {
+                            ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                                ui.spacer();
+                                cover(ui, texture, 360.0, 18.0);
+                                ui.spacer();
                             });
-                            ui.spacer();
-                        });
 
-                        let mut value = state.position as f32;
-                        if ui.slider(
-                            "",
-                            &mut value,
-                            0.0,
-                            state.duration.max(1.0) as f32,
-                            SliderOpts::new().show_value(false).width(Size::Fill),
-                        ) {
-                            state.seek_to(value as f64);
-                        }
-                        ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
-                            ui.muted(&clock(state.position));
-                            ui.spacer();
-                            ui.muted(&clock(state.duration));
-                        });
+                            ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                                ui.spacer();
+                                ui.column(BoxOpts::new().gap(2.0), |ui| {
+                                    ui.heading(&shorten(&song.title, 40), 2);
+                                    ui.secondary(&shorten(&song.artists.join(", "), 44));
+                                });
+                                ui.spacer();
+                            });
 
-                        ui.row(BoxOpts::new().width(Size::Fill).gap(6.0), |ui| {
-                            ui.spacer();
-                            if ui.icon_button(icons::SHUFFLE, ButtonOpts::new().tooltip("Shuffle"))
-                            {
-                                state.queue.shuffle();
-                                state.apply_queue();
-                                state.toast("Shuffled");
-                            }
-                            if ui.icon_button(
-                                icons::SKIP_BACK,
-                                ButtonOpts::new().tooltip("Previous"),
-                            ) {
-                                state.previous();
-                            }
-                            let icon = if state.playing {
-                                icons::PAUSE
-                            } else {
-                                icons::PLAY
-                            };
-                            if ui.icon_button(
-                                icon,
-                                ButtonOpts::new().variant(ButtonVariant::Primary),
-                            ) {
-                                state.play_pause();
-                            }
-                            if ui
-                                .icon_button(icons::SKIP_FORWARD, ButtonOpts::new().tooltip("Next"))
-                            {
-                                state.next();
-                            }
-                            if ui.icon_button(icons::REPEAT, ButtonOpts::new().tooltip("Repeat")) {
-                                let next = match state.repeat {
-                                    nari_core::queue::RepeatMode::Off => {
-                                        nari_core::queue::RepeatMode::All
-                                    }
-                                    nari_core::queue::RepeatMode::All => {
-                                        nari_core::queue::RepeatMode::One
-                                    }
-                                    nari_core::queue::RepeatMode::One => {
-                                        nari_core::queue::RepeatMode::Off
-                                    }
-                                };
-                                state.repeat = next;
-                                state.queue.set_repeat(next);
-                            }
-                            if heart(ui, song.is_favorite) {
-                                state.toggle_favorite(song.id);
-                            }
-                            ui.spacer();
-                        });
-
-                        ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
-                            ui.spacer();
-                            ui.muted("Volume");
-                            let mut volume = state.volume as f32;
+                            let mut value = state.position as f32;
                             if ui.slider(
                                 "",
-                                &mut volume,
+                                &mut value,
                                 0.0,
-                                100.0,
-                                SliderOpts::new().show_value(false).width(Size::Px(180.0)),
+                                state.duration.max(1.0) as f32,
+                                SliderOpts::new().show_value(false).width(Size::Fill),
                             ) {
-                                state.set_volume(volume as f64);
+                                state.seek_to(value as f64);
                             }
-                            ui.muted(&format!("{}%", volume.round()));
-                            ui.spacer();
-                        });
-
-                        // The lyric line is the second focal point after the
-                        // cover, so it gets a full row instead of a caption.
-                        ui.row(BoxOpts::new().width(Size::Fill), |ui| {
-                            ui.spacer();
-                            ui.column(BoxOpts::new().gap(2.0), |ui| match &active_line {
-                                Some((current, next)) => {
-                                    ui.label(&shorten(current, 60));
-                                    if !next.is_empty() {
-                                        ui.muted(&shorten(next, 60));
-                                    }
-                                }
-                                None if state.lyrics.is_none() => ui.muted("No lyrics"),
-                                None => ui.muted("…"),
+                            ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                                ui.muted(&clock(state.position));
+                                ui.spacer();
+                                ui.muted(&clock(state.duration));
                             });
-                            ui.spacer();
+
+                            ui.row(BoxOpts::new().width(Size::Fill).gap(6.0), |ui| {
+                                ui.spacer();
+                                if ui.icon_button(
+                                    icons::SHUFFLE,
+                                    ButtonOpts::new().tooltip("Shuffle"),
+                                ) {
+                                    state.queue.shuffle();
+                                    state.apply_queue();
+                                    state.toast("Shuffled");
+                                }
+                                if ui.icon_button(
+                                    icons::SKIP_BACK,
+                                    ButtonOpts::new().tooltip("Previous"),
+                                ) {
+                                    state.previous();
+                                }
+                                let icon = if state.playing {
+                                    icons::PAUSE
+                                } else {
+                                    icons::PLAY
+                                };
+                                if ui.icon_button(
+                                    icon,
+                                    ButtonOpts::new().variant(ButtonVariant::Primary),
+                                ) {
+                                    state.play_pause();
+                                }
+                                if ui.icon_button(
+                                    icons::SKIP_FORWARD,
+                                    ButtonOpts::new().tooltip("Next"),
+                                ) {
+                                    state.next();
+                                }
+                                if ui
+                                    .icon_button(icons::REPEAT, ButtonOpts::new().tooltip("Repeat"))
+                                {
+                                    let next = match state.repeat {
+                                        nari_core::queue::RepeatMode::Off => {
+                                            nari_core::queue::RepeatMode::All
+                                        }
+                                        nari_core::queue::RepeatMode::All => {
+                                            nari_core::queue::RepeatMode::One
+                                        }
+                                        nari_core::queue::RepeatMode::One => {
+                                            nari_core::queue::RepeatMode::Off
+                                        }
+                                    };
+                                    state.repeat = next;
+                                    state.queue.set_repeat(next);
+                                }
+                                if heart(ui, song.is_favorite) {
+                                    state.toggle_favorite(song.id);
+                                }
+                                ui.spacer();
+                            });
+
+                            ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                                ui.spacer();
+                                ui.muted("Volume");
+                                let mut volume = state.volume as f32;
+                                if ui.slider(
+                                    "",
+                                    &mut volume,
+                                    0.0,
+                                    100.0,
+                                    SliderOpts::new().show_value(false).width(Size::Px(180.0)),
+                                ) {
+                                    state.set_volume(volume as f64);
+                                }
+                                ui.muted(&format!("{}%", volume.round()));
+                                ui.spacer();
+                            });
+
+                            // The lyric line is the second focal point after the
+                            // cover, so it gets a full row instead of a caption.
+                            ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                                ui.spacer();
+                                ui.column(BoxOpts::new().gap(2.0), |ui| match &active_line {
+                                    Some((current, next)) => {
+                                        ui.label(&shorten(current, 60));
+                                        if !next.is_empty() {
+                                            ui.muted(&shorten(next, 60));
+                                        }
+                                    }
+                                    None if state.lyrics.is_none() => ui.muted("No lyrics"),
+                                    None => ui.muted("…"),
+                                });
+                                ui.spacer();
+                            });
                         });
+                        ui.spacer();
                     });
-                    ui.spacer();
                 },
             );
         },

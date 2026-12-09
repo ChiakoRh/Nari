@@ -413,10 +413,21 @@ fn demo_queue(state: &mut State) {
         return;
     }
     if state.queue.entries().is_empty() {
-        let entries: Vec<nari_core::queue::QueueEntry> = state
+        // Favourites first: the demo is for screenshots, and a file with no
+        // tags shows up as a hash name in the middle of the list.
+        let favourites: Vec<_> = state
             .library
             .songs
             .iter()
+            .filter(|song| song.is_favorite)
+            .collect();
+        let pool = if favourites.len() >= 4 {
+            favourites
+        } else {
+            state.library.songs.iter().collect()
+        };
+        let entries: Vec<nari_core::queue::QueueEntry> = pool
+            .into_iter()
             .take(12)
             .map(|song| nari_core::queue::QueueEntry {
                 song_id: song.id,
@@ -553,6 +564,15 @@ fn main() {
         // `NARI_STYLE=rich` pins the palette depth for a screenshot.
         if let Ok(style) = std::env::var("NARI_STYLE") {
             state.settings.dynamic_style = usize::from(style == "rich");
+        }
+        // `NARI_FILTER=favorites` pins the song list filter for a screenshot.
+        if let Ok(filter) = std::env::var("NARI_FILTER") {
+            state.filter = match filter.as_str() {
+                "favorites" => crate::state::Filter::Favorites,
+                "non-favorites" => crate::state::Filter::NonFavorites,
+                "blacklisted" => crate::state::Filter::Blacklisted,
+                _ => crate::state::Filter::All,
+            };
         }
         // `set_theme` rebuilds the whole palette, so calling it every frame wipes
         // the cover colours `apply_accent` mixed in a frame earlier.

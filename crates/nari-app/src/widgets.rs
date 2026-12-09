@@ -28,6 +28,24 @@ pub fn shorten(text: &str, max_chars: usize) -> String {
     out
 }
 
+/// Shortens by estimated pixel width. A CJK glyph is about twice an ASCII
+/// one, so a plain character count lets Japanese titles run into the next
+/// grid column.
+pub fn shorten_px(text: &str, px: f32) -> String {
+    let mut used = 0.0;
+    let mut out = String::new();
+    for ch in text.chars() {
+        let width = if ch.is_ascii() { 7.0 } else { 13.5 };
+        if used + width > px {
+            out.push('.');
+            return out;
+        }
+        used += width;
+        out.push(ch);
+    }
+    text.to_string()
+}
+
 pub fn clock(seconds: f64) -> String {
     let total = seconds.max(0.0) as i64;
     if total >= 3600 {
@@ -351,15 +369,15 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
                     cover(ui, cover_tex, 36.0, 6.0);
                     ui.row(BoxOpts::new().width(Size::Grow(1.0)), |ui| {
                         if playing_id == Some(song_id) {
-                            ui.label(&shorten(&title, 46));
+                            ui.label(&shorten_px(&title, 260.0));
                         } else {
-                            ui.text(&shorten(&title, 46));
+                            ui.text(&shorten_px(&title, 260.0));
                         }
                     });
                 });
             });
-            ui.grid_cell_text(&shorten(&artists, 22));
-            ui.grid_cell_text(&shorten(&album, 18));
+            ui.grid_cell_text(&shorten_px(&artists, 150.0));
+            ui.grid_cell_text(&shorten_px(&album, 140.0));
             ui.grid_cell_text(&clock(duration));
             ui.grid_cell(|ui| {
                 ui.row(BoxOpts::new().width(Size::Fill), |ui| {
