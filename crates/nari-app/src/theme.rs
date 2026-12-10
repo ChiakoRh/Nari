@@ -413,6 +413,15 @@ pub fn apply_accent(
     }
 }
 
+/// The font scale slider only stores a number; the theme is what turns it into
+/// text sizes, so the two are kept in step here.
+pub fn apply_font_scale(ui: &mut Ui, scale: f32) {
+    let mut theme = ui.theme();
+    if (theme.font_scale() - scale).abs() > 0.001 {
+        theme.set_font_scale(scale);
+    }
+}
+
 /// HSL to RGBA. `hue` is in degrees, saturation and lightness in 0..=1.
 fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color {
     let saturation = saturation.clamp(0.0, 1.0);

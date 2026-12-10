@@ -799,6 +799,7 @@ fn main() {
             theme::Style::from_index(state.settings.dynamic_style),
             &mut state.accent_applied,
         );
+        theme::apply_font_scale(ui, state.settings.font_scale);
         shortcuts(ui, &mut state);
 
         ui.column(
