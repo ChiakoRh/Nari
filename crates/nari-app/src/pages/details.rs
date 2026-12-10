@@ -564,6 +564,21 @@ pub fn artist(ui: &mut Ui, state: &mut State, id: i64) {
                 state.merge_filter = ryuko::TextBuffer::new("");
                 state.merge_artist_from = Some(id);
             }
+            if nari_core::scan::split_artists(&artist.name).len() > 1
+                && ui.button("Split name", ButtonOpts::new().icon(icons::SCISSORS))
+            {
+                if let Some(db) = &state.db {
+                    match nari_core::library::split_artist(db, id) {
+                        Ok(parts) if !parts.is_empty() => {
+                            state.toast(format!("Split into {}", parts.join(" and ")));
+                            state.reload(ui);
+                            state.navigate(Page::Artists);
+                        }
+                        Ok(_) => state.toast("This name has only one artist"),
+                        Err(error) => state.toast(format!("Split failed: {error}")),
+                    }
+                }
+            }
         });
         let matching: Vec<(i64, String)> = state
             .library

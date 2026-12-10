@@ -214,6 +214,50 @@ pub fn merge_artists(db: &Database, from: i64, into: i64) -> Result<usize> {
     transaction.commit()?;
     Ok(moved as usize)
 }
+/// Runs the scanner's separator rule over an existing artist name. A name that
+/// holds more than one artist becomes those artists, each keeping a credit on
+/// every song the old row had, and the old row is dropped. Returns the names
+/// that were created; an empty list means the name did not split.
+pub fn split_artist(db: &Database, artist_id: i64) -> Result<Vec<String>> {
+    let name: String = db
+        .conn
+        .query_row(
+            "SELECT name FROM artists WHERE id = ?1",
+            params![artist_id],
+            |row| row.get(0),
+        )
+        .unwrap_or_default();
+    let parts = crate::scan::split_artists(&name);
+    if parts.len() < 2 || name.is_empty() {
+        return Ok(Vec::new());
+    }
+    let now = crate::db::now_secs();
+    let transaction = db.conn.unchecked_transaction()?;
+    let mut created = Vec::new();
+    for part in &parts {
+        // The old row already owns the credits, so a part equal to the whole
+        // name would be a no-op; the split only runs when there are two.
+        transaction.execute(
+            "INSERT OR IGNORE INTO artists (name, name_ci, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?3)",
+            params![part, part.to_lowercase(), now],
+        )?;
+        let id: i64 = transaction.query_row(
+            "SELECT id FROM artists WHERE name = ?1",
+            params![part],
+            |row| row.get(0),
+        )?;
+        transaction.execute(
+            "INSERT OR IGNORE INTO artists_songs (artist_id, song_id, created_at)
+             SELECT ?1, song_id, ?3 FROM artists_songs WHERE artist_id = ?2",
+            params![id, artist_id, now],
+        )?;
+        created.push(part.clone());
+    }
+    transaction.execute("DELETE FROM artists WHERE id = ?1", params![artist_id])?;
+    transaction.commit()?;
+    Ok(created)
+}
 /// Songs that look like the same track: same lowercased title and at least one
 /// matching artist. Each group is one duplicate set.
 pub fn duplicate_groups(db: &Database) -> Result<Vec<Vec<nari_ipc::Song>>> {
@@ -303,6 +347,50 @@ mod tests {
             )
             .unwrap();
         db.conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn splitting_an_artist_name_credits_each_part_with_the_same_songs() {
+        let db = test_db("split");
+        let now = crate::db::now_secs();
+        let both = insert_artist(&db, "Artist A, Artist B");
+        let song = insert_song(&db, "C:/Music/a.flac", "A");
+        db.conn
+            .execute(
+                "INSERT INTO artists_songs (artist_id, song_id, created_at) VALUES (?1, ?2, ?3)",
+                params![both, song, now],
+            )
+            .unwrap();
+
+        let parts = split_artist(&db, both).unwrap();
+        assert_eq!(parts, vec!["Artist A", "Artist B"]);
+
+        let credited: i64 = db
+            .conn
+            .query_row(
+                "SELECT count(DISTINCT artist_id) FROM artists_songs WHERE song_id = ?1",
+                params![song],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(credited, 2);
+
+        let left: i64 = db
+            .conn
+            .query_row(
+                "SELECT count(*) FROM artists WHERE id = ?1",
+                params![both],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_name_without_a_separator_is_not_split() {
+        let db = test_db("split-none");
+        let artist = insert_artist(&db, "AC/DC");
+        assert!(split_artist(&db, artist).unwrap().is_empty());
     }
     #[test]
     fn merging_an_artist_moves_its_credits_and_drops_the_empty_row() {
