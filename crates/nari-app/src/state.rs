@@ -562,6 +562,10 @@ pub struct State {
     pub update_status: UpdateStatus,
     /// True once the launch check has been started, so it runs once.
     update_checked: bool,
+    /// Whether the last network call Nari made got an answer. Unknown reads
+    /// as online, so a machine without the internet is not called offline
+    /// before anything has been tried.
+    pub online: bool,
     /// Whether the running check was asked for by the user. A launch check
     /// that fails stays quiet; a pressed button that fails says so.
     update_announce: bool,
@@ -669,6 +673,7 @@ impl Default for State {
             update_rx: None,
             update_status: UpdateStatus::Idle,
             update_checked: false,
+            online: true,
             update_announce: false,
             watch: None,
             watch_roots: Vec::new(),
@@ -1847,6 +1852,7 @@ impl State {
         match rx.try_recv() {
             Ok(Ok(release)) => {
                 self.update_rx = None;
+                self.online = true;
                 self.update_announce = false;
                 match release {
                     Some(release) => {
@@ -1863,6 +1869,7 @@ impl State {
             }
             Ok(Err(message)) => {
                 self.update_rx = None;
+                self.online = false;
                 self.update_announce = false;
                 if announce {
                     self.toast(format!("Update check failed: {message}"));

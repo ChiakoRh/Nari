@@ -45,6 +45,9 @@ fn title_bar(ui: &mut Ui, state: &mut State) {
             });
             ui.secondary(state.page.title());
             ui.row(BoxOpts::new().width(Size::Grow(1.0)), |_| {});
+            if !state.online {
+                ui.badge("Offline", ryuko::BadgeOpts::new());
+            }
             if ui.icon_button(icons::SETTINGS, ButtonOpts::new().tooltip("Settings")) {
                 state.navigate(Page::Settings);
             }
@@ -747,6 +750,10 @@ fn main() {
 
     let mut state = State::default();
     state.open_request = open_arg;
+    // Screenshot aid: `NARI_OFFLINE=1` shows the badge without unplugging.
+    if std::env::var_os("NARI_OFFLINE").is_some() {
+        state.online = false;
+    }
     if let Ok(page) = std::env::var("NARI_PAGE") {
         if let Some(found) = parse_page(&page) {
             state.page = found;
