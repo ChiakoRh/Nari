@@ -35,7 +35,7 @@ fn main() {
                 for (path, ok) in &loaded {
                     ui.text(&format!("{ok}  {path}"));
                 }
-                ui.text(r"C:\Users\CHR\Desktop\CHR Miozici\jpop");
+                ui.text(r"C:\Users\Public\Music\Artist - Title");
                 ui.text("オリジナル Nari 夜のピエロ");
             });
         });

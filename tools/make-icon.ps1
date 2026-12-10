@@ -45,5 +45,5 @@ function New-NariIcon([string]$Directory) {
     Write-Output "icons written to $Directory"
 }
 
-New-NariIcon 'C:\Users\CHR\Desktop\Git\Nari\tauri-app\src-tauri\icons'
-New-NariIcon 'C:\Users\CHR\Desktop\Git\Nari\tauri-spike\src-tauri\icons'
+# Writes every size the packaging expects into the given directory.
+New-NariIcon 'resources'

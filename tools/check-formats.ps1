@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 param(
-    [string]$Directory = "C:\Users\CHR\Desktop\CHR Miozici\jpop"
+    [string]$Directory = "."
 )
 
 $ErrorActionPreference = "Stop"
