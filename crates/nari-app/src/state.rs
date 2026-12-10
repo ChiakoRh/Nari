@@ -541,6 +541,8 @@ pub struct State {
     /// Set by the song edit page; the frame loop turns it into a lookup once
     /// the form has been put back into the state.
     pub metadata_search_requested: bool,
+    /// A downloaded online cover waiting to be written to a song.
+    pub cover_fetch_rx: Option<std::sync::mpsc::Receiver<(i64, nari_core::Result<Vec<u8>>)>>,
     /// One shot per launch: fill in artist photos that were never fetched.
     artists_fetched: bool,
     /// Playback position is written to `resume.json` now and then, and read
@@ -688,6 +690,7 @@ impl Default for State {
             metadata_for: None,
             metadata_results: Vec::new(),
             metadata_search_requested: false,
+            cover_fetch_rx: None,
             artists_fetched: false,
             resume_saved_frame: 0,
             resume_restored: false,
@@ -1805,6 +1808,44 @@ impl State {
     }
 
     pub fn poll_jobs(&mut self, ui: &mut ryuko::Ui) {
+        if let Some(rx) = &self.cover_fetch_rx {
+            match rx.try_recv() {
+                Ok((song_id, result)) => {
+                    self.cover_fetch_rx = None;
+                    let written = match (&self.db, result) {
+                        (Some(db), Ok(bytes)) => {
+                            nari_core::library::set_song_cover(db, song_id, &bytes)
+                        }
+                        (_, Err(error)) => Err(error),
+                        (None, Ok(_)) => Err(nari_core::NariError::Other("no database".into())),
+                    };
+                    match written {
+                        Ok(()) => {
+                            // Swap just this row back in; a full reload would
+                            // reset every grid for one cover.
+                            if let Some(db) = &self.db {
+                                if let Ok(Some(updated)) =
+                                    nari_core::queries::song_by_id(db, song_id)
+                                {
+                                    if let Some(slot) = self
+                                        .library
+                                        .songs
+                                        .iter_mut()
+                                        .find(|song| song.id == song_id)
+                                    {
+                                        *slot = updated;
+                                    }
+                                }
+                            }
+                            self.toast("Cover updated");
+                        }
+                        Err(error) => self.toast(format!("Cover download failed: {error}")),
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.cover_fetch_rx = None,
+            }
+        }
         if let Some(rx) = &self.metadata_rx {
             match rx.try_recv() {
                 Ok((song_id, candidates)) => {
@@ -2139,6 +2180,17 @@ impl State {
         });
     }
 
+    /// Downloads a candidate's cover and makes it the song's cover once the
+    /// bytes arrive; the frame loop polls the channel.
+    pub fn fetch_cover(&mut self, song_id: i64, url: &str) {
+        let url = nari_core::metadata::larger_cover(url);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.cover_fetch_rx = Some(rx);
+        self.toast("Downloading the cover…");
+        std::thread::spawn(move || {
+            let _ = tx.send((song_id, nari_core::metadata::download(&url)));
+        });
+    }
     /// Copies a candidate into the open tag form. Nothing is written until the
     /// page's Save runs, so every field can still be corrected or cleared.
     pub fn apply_candidate(&mut self, candidate: &nari_core::metadata::Candidate) {

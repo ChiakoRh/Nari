@@ -214,6 +214,18 @@ pub fn merge_artists(db: &Database, from: i64, into: i64) -> Result<usize> {
     transaction.commit()?;
     Ok(moved as usize)
 }
+/// Stores downloaded artwork as a song's cover. The image goes through the
+/// same resizing cache the scanner uses, so the list and the player get the
+/// accent colour too.
+pub fn set_song_cover(db: &Database, song_id: i64, bytes: &[u8]) -> Result<()> {
+    let (cover, accent) = crate::artwork::save_cover_bytes(bytes)
+        .ok_or_else(|| crate::NariError::Other("not a readable image".into()))?;
+    db.conn.execute(
+        "UPDATE songs SET cover_path = ?1, accent = ?2, updated_at = ?3 WHERE id = ?4",
+        params![cover, accent, crate::db::now_secs(), song_id],
+    )?;
+    Ok(())
+}
 /// Runs the scanner's separator rule over an existing artist name. A name that
 /// holds more than one artist becomes those artists, each keeping a credit on
 /// every song the old row had, and the old row is dropped. Returns the names

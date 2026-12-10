@@ -570,6 +570,7 @@ fn overlays(ui: &mut Ui, state: &mut State) {
         let candidates = state.metadata_results.clone();
         let mut open = true;
         let mut chosen: Option<usize> = None;
+        let mut cover: Option<usize> = None;
         ui.dialog(
             "Online metadata",
             &mut open,
@@ -582,14 +583,29 @@ fn overlays(ui: &mut Ui, state: &mut State) {
                 }
                 ui.column(BoxOpts::new().width(Size::Fill).gap(4.0), |ui| {
                     for (index, candidate) in candidates.iter().enumerate() {
-                        if ui.button(&shorten(&candidate.label(), 70), ButtonOpts::new()) {
-                            chosen = Some(index);
-                        }
+                        ui.row(BoxOpts::new().width(Size::Fill).gap(6.0), |ui| {
+                            if ui.button(&shorten(&candidate.label(), 62), ButtonOpts::new()) {
+                                chosen = Some(index);
+                            }
+                            if candidate.cover_url.is_some()
+                                && ui.icon_button(
+                                    icons::IMAGE,
+                                    ButtonOpts::new().tooltip("Use this cover"),
+                                )
+                            {
+                                cover = Some(index);
+                            }
+                        });
                     }
                 });
             },
         );
-        if let Some(index) = chosen {
+        if let Some(url) = cover
+            .and_then(|index| candidates.get(index))
+            .and_then(|row| row.cover_url.as_deref())
+        {
+            state.fetch_cover(song_id, url);
+        } else if let Some(index) = chosen {
             if let Some(candidate) = candidates.get(index) {
                 state.apply_candidate(candidate);
             }
@@ -1049,6 +1065,20 @@ fn main() {
             && state.metadata_for.is_none()
         {
             state.metadata_search_requested = true;
+        }
+        // Screenshot aid: `NARI_COVER=1` takes the first candidate's cover as
+        // soon as the lookup comes back.
+        if std::env::var_os("NARI_COVER").is_some() && state.cover_fetch_rx.is_none() {
+            if let Some(url) = state
+                .metadata_results
+                .first()
+                .and_then(|row| row.cover_url.clone())
+            {
+                if let Some(id) = state.metadata_for {
+                    state.metadata_for = None;
+                    state.fetch_cover(id, &url);
+                }
+            }
         }
         if state.metadata_search_requested {
             state.metadata_search_requested = false;
