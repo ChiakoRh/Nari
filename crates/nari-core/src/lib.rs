@@ -21,6 +21,7 @@ pub mod smart;
 pub mod stats;
 pub mod tags;
 pub mod trash;
+pub mod watch;
 
 pub use db::Database;
 pub use http::{client as http_client, resolve_proxy};

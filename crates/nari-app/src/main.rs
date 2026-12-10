@@ -751,6 +751,7 @@ fn main() {
                 _ => ryuko::ThemeChoice::System,
             };
         }
+        state.poll_watch();
         state.poll_jobs(ui);
         demo_queue(&mut state);
         state.refresh_lyrics();

@@ -516,6 +516,16 @@ pub struct State {
     pub delete_song: Option<i64>,
     /// Folder waiting to be ignored; ignoring drops its songs from the library.
     pub folder_to_ignore: Option<i64>,
+    /// Change notifications for the library folders, started after the first
+    /// load.
+    watch: Option<nari_core::watch::Watch>,
+    /// The folders the current watcher covers, so a new or ignored folder
+    /// restarts it.
+    watch_roots: Vec<String>,
+    /// Changed paths waiting for a free job slot.
+    watch_pending: Vec<std::path::PathBuf>,
+    /// A job that only reports itself when it changed something.
+    job_quiet: bool,
     pub rename_buffer: ryuko::TextBuffer,
     pub rename_for: Option<i64>,
     /// The play/pause volume ramp, when one is running.
@@ -597,6 +607,10 @@ impl Default for State {
             playlist_cover_for: None,
             playlist_cover_picker: false,
             folder_to_ignore: None,
+            watch: None,
+            watch_roots: Vec::new(),
+            watch_pending: Vec::new(),
+            job_quiet: false,
             resume_target: None,
             resume_tries: 0,
             lyrics_anchor: None,
@@ -806,6 +820,7 @@ impl State {
                 }
             }
             self.accent = crate::theme::pick_accent(&self.library.songs);
+            self.sync_watch();
         }
 
         if self.player.is_none() {
@@ -1432,14 +1447,123 @@ impl State {
             }
         }
         self.accent = crate::theme::pick_accent(&self.library.songs);
+        self.sync_watch();
     }
 
+    /// Starts watching the folders that are not ignored. Changes made outside
+    /// Nari then reach the library without a manual scan. Called after a reload
+    /// as well, because a folder added or ignored since changes the set.
+    fn sync_watch(&mut self) {
+        let folders: Vec<String> = self
+            .library
+            .folders
+            .iter()
+            .filter(|folder| !folder.is_blacklisted)
+            .map(|folder| folder.path.clone())
+            .collect();
+        if folders == self.watch_roots {
+            return;
+        }
+        self.watch_roots = folders.clone();
+        self.watch = if folders.is_empty() {
+            None
+        } else {
+            nari_core::watch::start(&folders)
+        };
+        if self.watch.is_none() && !folders.is_empty() {
+            log::warn!("watch: no folder could be watched; scans stay manual");
+        }
+        // Paths from a watcher that no longer exists are not worth a rescan.
+        self.watch_pending.clear();
+    }
+
+    /// Turns a change batch into one rescan per affected folder. The scan
+    /// already handles new, changed and deleted files, so nothing is acted on
+    /// per path.
+    pub fn poll_watch(&mut self) {
+        let Some(watch) = &self.watch else {
+            return;
+        };
+        while let Some(batch) = watch.take_changes() {
+            self.watch_pending.extend(batch);
+        }
+        // A job slot is a single channel, and a user's own scan or export
+        // matters more; the batch waits for it.
+        if self.watch_pending.is_empty() || self.job_rx.is_some() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.watch_pending);
+        let mut roots: Vec<String> = Vec::new();
+        for path in &pending {
+            let path = path.to_string_lossy().to_lowercase();
+            let root = self.library.folders.iter().find(|folder| {
+                !folder.is_blacklisted && path.starts_with(&folder.path.to_lowercase())
+            });
+            if let Some(folder) = root {
+                if !roots.contains(&folder.path) {
+                    roots.push(folder.path.clone());
+                }
+            }
+        }
+        if roots.is_empty() {
+            return;
+        }
+        self.spawn_quiet_job(move || {
+            let Ok(db) = Database::open() else {
+                return String::new();
+            };
+            let mut added = 0;
+            let mut removed = 0;
+            let mut updated = 0;
+            for root in &roots {
+                match nari_core::scan::scan_folder(
+                    &db,
+                    std::path::Path::new(root),
+                    nari_core::DEFAULT_MUSIC_EXTENSIONS,
+                ) {
+                    Ok(summary) => {
+                        added += summary.added;
+                        removed += summary.removed;
+                        updated += summary.updated;
+                    }
+                    Err(error) => log::warn!("watch: scan of {root} failed: {error}"),
+                }
+            }
+            let mut parts = Vec::new();
+            if added > 0 {
+                parts.push(format!("{added} added"));
+            }
+            if removed > 0 {
+                parts.push(format!("{removed} removed"));
+            }
+            if updated > 0 {
+                parts.push(format!("{updated} changed"));
+            }
+            if parts.is_empty() {
+                String::new()
+            } else {
+                format!("Library updated: {}", parts.join(", "))
+            }
+        });
+    }
+
+    /// Like `spawn_job`, but stays silent unless the task found something to
+    /// say. Used by the folder watcher, which fires on its own schedule.
+    pub fn spawn_quiet_job(&mut self, task: impl FnOnce() -> String + Send + 'static) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.job_rx = Some(rx);
+        self.job_quiet = true;
+        std::thread::spawn(move || {
+            let _ = tx.send(task());
+        });
+    }
     /// Runs a slow task off the UI thread and reports it when it finishes.
     /// The task gets its own database connection because a rusqlite handle
     /// cannot be shared across threads.
     pub fn spawn_job(&mut self, name: &str, task: impl FnOnce() -> String + Send + 'static) {
         let (tx, rx) = std::sync::mpsc::channel();
         self.job_rx = Some(rx);
+        self.job_quiet = false;
         self.toast(format!("{name}…"));
         std::thread::spawn(move || {
             let _ = tx.send(task());
@@ -1469,12 +1593,16 @@ impl State {
         match rx.try_recv() {
             Ok(message) => {
                 self.job_rx = None;
-                self.toast(message);
+                if !self.job_quiet || !message.is_empty() {
+                    self.toast(message);
+                }
+                self.job_quiet = false;
                 self.reload(ui);
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.job_rx = None;
+                self.job_quiet = false;
             }
         }
     }
