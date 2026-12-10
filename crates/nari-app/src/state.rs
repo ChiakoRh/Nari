@@ -572,6 +572,13 @@ pub struct State {
     pub lyrics_edit: Option<ryuko::TextBuffer>,
     /// The song the edit was opened for, so a track change drops it.
     pub lyrics_edit_for: Option<i64>,
+    /// A translation or transliteration of the current lyric lines, aligned
+    /// with `lyrics.lines`; it is only a reading aid and never saved.
+    pub lyrics_alt: Option<Vec<String>>,
+    pub lyrics_alt_label: Option<String>,
+    pub lyrics_alt_rx: Option<std::sync::mpsc::Receiver<(String, nari_core::Result<Vec<String>>)>>,
+    /// Target language code for the translate button.
+    pub lyrics_target: String,
     /// The timing bar is open on the lyrics page.
     pub lyrics_timing: bool,
     /// A stamp changed the times and they are not on disk yet.
@@ -728,6 +735,10 @@ impl Default for State {
             lyrics_edit_for: None,
             lyrics_timing: false,
             lyrics_dirty: false,
+            lyrics_alt: None,
+            lyrics_alt_label: None,
+            lyrics_alt_rx: None,
+            lyrics_target: "en".to_string(),
             tag_form: None,
             add_to_playlist_song: None,
             delete_song: None,
@@ -1147,6 +1158,7 @@ impl State {
         if let Some((id, path, title, artist, album, duration)) = current {
             if self.lyrics_for != Some(id) {
                 self.lyrics_for = Some(id);
+                self.clear_lyrics_alt();
                 self.lyrics = nari_core::lyrics::lyrics_for(
                     std::path::Path::new(&path),
                     &title,
@@ -1186,6 +1198,8 @@ impl State {
         if let Some(song) = self.library.song(song_id) {
             self.lyrics_for = None;
             self.lyrics = None;
+            self.lyrics_alt = None;
+            self.lyrics_alt_label = None;
             if let Some(db) = &self.db {
                 let _ = queries::record_play(db, song.id);
             }
@@ -1814,6 +1828,22 @@ impl State {
     }
 
     pub fn poll_jobs(&mut self, ui: &mut ryuko::Ui) {
+        if let Some(rx) = &self.lyrics_alt_rx {
+            match rx.try_recv() {
+                Ok((label, result)) => {
+                    self.lyrics_alt_rx = None;
+                    match result {
+                        Ok(lines) => {
+                            self.lyrics_alt = Some(lines);
+                            self.lyrics_alt_label = Some(label);
+                        }
+                        Err(error) => self.toast(format!("No translation: {error}")),
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.lyrics_alt_rx = None,
+            }
+        }
         if let Some(rx) = &self.cover_fetch_rx {
             match rx.try_recv() {
                 Ok((song_id, result)) => {
@@ -2146,6 +2176,46 @@ impl State {
         }
     }
 
+    /// Runs the translator over the current lines on its own thread and keeps
+    /// the answer aligned with them. One request per line is the only shape the
+    /// service keeps trustworthy, so a long song is slow but never scrambled.
+    pub fn request_lyrics_alt(&mut self, translit: bool) {
+        let Some(lyrics) = &self.lyrics else {
+            self.toast("There are no lines to translate");
+            return;
+        };
+        let lines: Vec<String> = lyrics.lines.iter().map(|line| line.text.clone()).collect();
+        if lines.is_empty() {
+            return;
+        }
+        let target = self.lyrics_target.clone();
+        let label = if translit {
+            "Romanized".to_string()
+        } else {
+            nari_core::lyrics::TRANSLATE_TARGETS
+                .iter()
+                .find(|(_, code)| *code == target)
+                .map(|(name, _)| (*name).to_string())
+                .unwrap_or_else(|| target.clone())
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.lyrics_alt_rx = Some(rx);
+        self.toast(if translit {
+            "Romanizing the lines…".to_string()
+        } else {
+            format!("Translating into {label}…")
+        });
+        std::thread::spawn(move || {
+            let result = nari_core::lyrics::translate_lines(&lines, &target, translit);
+            let _ = tx.send((label, result));
+        });
+    }
+
+    /// Drops the aid line, so the page goes back to the plain lyrics.
+    pub fn clear_lyrics_alt(&mut self) {
+        self.lyrics_alt = None;
+        self.lyrics_alt_label = None;
+    }
     /// Sets the line under the playhead to the current position.
     pub fn stamp_lyric_line(&mut self) {
         let Some(lyrics) = &self.lyrics else {

@@ -218,6 +218,105 @@ pub fn lyrics_for(
     Some(lyrics)
 }
 
+/// Target languages for the translate button, in the order they are listed.
+pub const TRANSLATE_TARGETS: &[(&str, &str)] = &[
+    ("English", "en"),
+    ("Persian", "fa"),
+    ("Japanese", "ja"),
+    ("Korean", "ko"),
+    ("Chinese", "zh-CN"),
+    ("Spanish", "es"),
+    ("French", "fr"),
+    ("German", "de"),
+    ("Portuguese", "pt"),
+    ("Russian", "ru"),
+    ("Turkish", "tr"),
+    ("Arabic", "ar"),
+];
+
+const GTX: &str = "https://translate.googleapis.com/translate_a/single";
+
+/// Joins the sentence pairs of a `dt=t` answer. Google splits one line into as
+/// many sentences as it likes, so they are glued back together.
+fn parse_translation(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let mut out = String::new();
+    for sentence in value.get(0)?.as_array()? {
+        if let Some(text) = sentence.get(0).and_then(|part| part.as_str()) {
+            out.push_str(text);
+        }
+    }
+    let out = out.trim().to_string();
+    (!out.is_empty()).then_some(out)
+}
+
+/// A `dt=rm` answer carries the romanization in the fourth slot of each entry;
+/// the rest are nulls.
+fn parse_transliteration(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let mut parts: Vec<&str> = Vec::new();
+    for entry in value.get(0)?.as_array()? {
+        if let Some(text) = entry.get(3).and_then(|part| part.as_str()) {
+            if !text.trim().is_empty() {
+                parts.push(text.trim());
+            }
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+fn gtx_line(
+    client: &reqwest::blocking::Client,
+    text: &str,
+    target: &str,
+    translit: bool,
+) -> Result<String> {
+    let response = client
+        .get(GTX)
+        .query(&[
+            ("client", "gtx"),
+            ("sl", "auto"),
+            ("tl", target),
+            ("dt", if translit { "rm" } else { "t" }),
+            ("q", text),
+        ])
+        .send()?
+        .error_for_status()?;
+    let body = response.text()?;
+    let parsed = if translit {
+        parse_transliteration(&body)
+    } else {
+        parse_translation(&body)
+    };
+    parsed.ok_or_else(|| crate::NariError::Other("the translator sent nothing back".into()))
+}
+
+/// Runs one translator request per line and returns the replacements in order.
+/// The lyric lines never change: this is a reading aid, not an edit.
+pub fn translate_lines(lines: &[String], target: &str, translit: bool) -> Result<Vec<String>> {
+    let client = http::client()?;
+    let mut out = Vec::with_capacity(lines.len());
+    let mut done = 0usize;
+    for line in lines {
+        if line.trim().is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        // A single rejected line keeps its original text; a run where nothing
+        // comes back is a real failure and has to reach the user.
+        match gtx_line(&client, line, target, translit) {
+            Ok(text) => {
+                done += 1;
+                out.push(text);
+            }
+            Err(_) => out.push(line.clone()),
+        }
+    }
+    if done == 0 && !lines.is_empty() {
+        return Err(crate::NariError::Other("the translator refused".into()));
+    }
+    Ok(out)
+}
 pub fn to_lrc(lyrics: &Lyrics) -> Option<String> {
     if !lyrics.synced {
         return None;
@@ -263,6 +362,26 @@ mod tests {
         assert_eq!(lyrics.active_index(10_000), None);
     }
 
+    #[test]
+    fn a_translation_answer_is_glued_back_together() {
+        // Slot one of each entry is the source text, not another sentence.
+        let body = r#"[[["I'm running wild ","暴走中"],["because I want to be loved","愛されたい"]],null,"ja"]"#;
+        assert_eq!(
+            parse_translation(body).as_deref(),
+            Some("I'm running wild because I want to be loved")
+        );
+        assert_eq!(parse_translation("not json"), None);
+    }
+
+    #[test]
+    fn a_romanization_answer_reads_the_fourth_slot() {
+        let body = r#"[[[null,null,null,"Aisaretai kara boso-chu"]],null,"ja"]"#;
+        assert_eq!(
+            parse_transliteration(body).as_deref(),
+            Some("Aisaretai kara boso-chu")
+        );
+        assert_eq!(parse_transliteration("{}"), None);
+    }
     #[test]
     fn round_trip_keeps_the_timing() {
         let lyrics = parse_lrc("[00:12.50]hello", "test");

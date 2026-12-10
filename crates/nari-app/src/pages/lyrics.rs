@@ -2,7 +2,7 @@
 
 //! The lyrics page: synced `.lrc` lines that follow playback and seek on click.
 
-use ryuko::{icons, BoxOpts, ButtonOpts, ButtonVariant, ScrollOpts, Size, Ui};
+use ryuko::{icons, BoxOpts, ButtonOpts, ButtonVariant, PopoverOpts, ScrollOpts, Size, Ui};
 
 use crate::pages::frame;
 use crate::state::State;
@@ -60,6 +60,48 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         });
         ui.separator();
 
+        // Translation and romanization live on their own row: the header is
+        // already full on a narrow window and these truncate to a stub there.
+        if state
+            .lyrics
+            .as_ref()
+            .is_some_and(|lyrics| !lyrics.is_empty())
+        {
+            let mut chosen_target: Option<String> = None;
+            ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                if ui.button("Translate", ButtonOpts::new().icon(icons::GLOBE)) {
+                    ui.popover_toggle("lyrics-lang");
+                }
+                ui.popover("lyrics-lang", PopoverOpts::new().width(180.0), |ui| {
+                    for (name, code) in nari_core::lyrics::TRANSLATE_TARGETS {
+                        if ui.button(
+                            name,
+                            ButtonOpts::new().selected(state.lyrics_target == *code),
+                        ) {
+                            chosen_target = Some((*code).to_string());
+                        }
+                    }
+                });
+                if ui.button("Romanize", ButtonOpts::new().icon(icons::TYPE)) {
+                    state.request_lyrics_alt(true);
+                }
+                if let Some(label) = &state.lyrics_alt_label {
+                    ui.muted(label);
+                }
+                if state.lyrics_alt.is_some() {
+                    ui.spacer();
+                    if ui.button("Original", ButtonOpts::new().variant(ButtonVariant::Ghost)) {
+                        state.clear_lyrics_alt();
+                    }
+                }
+            });
+            if let Some(code) = chosen_target {
+                state.lyrics_target = code;
+                ui.popover_close("lyrics-lang");
+                state.request_lyrics_alt(false);
+            }
+        }
+
         if state.lyrics_timing {
             ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
                 ui.secondary("Stamp the highlighted line at the playhead, then save.");
@@ -115,6 +157,14 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         match state.lyrics.clone() {
             Some(lyrics) if !lyrics.is_empty() => {
                 let active = lyrics.active_index(position_ms);
+                let alt = state.lyrics_alt.clone();
+                // The aid line doubles the row height; the scroll target is
+                // computed from the same figure so the jump stays on the line.
+                let row_height = if alt.is_some() {
+                    LINE_HEIGHT * 2.0
+                } else {
+                    LINE_HEIGHT
+                };
                 let mut tops: Vec<f32> = Vec::with_capacity(lyrics.lines.len());
                 ui.scroll(
                     ScrollOpts::new()
@@ -123,24 +173,35 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                         .gap(2.0),
                     |ui| {
                         for (index, line) in lyrics.lines.iter().enumerate() {
-                            tops.push(index as f32 * LINE_HEIGHT);
+                            tops.push(index as f32 * row_height);
                             let is_active = active == Some(index);
+                            let translation = alt
+                                .as_ref()
+                                .and_then(|rows| rows.get(index))
+                                .map(String::as_str)
+                                .filter(|row| !row.is_empty());
                             let mut seek = None;
                             ui.row(
                                 BoxOpts::new()
                                     .width(Size::Fill)
-                                    .height(Size::Px(LINE_HEIGHT)),
+                                    .height(Size::Px(row_height)),
                                 |ui| {
-                                    ui.spacer();
-                                    if is_active {
-                                        ui.heading(&line.text, 2);
-                                    } else if ui.button(
-                                        &line.text,
-                                        ButtonOpts::new().variant(ButtonVariant::Ghost),
-                                    ) {
-                                        seek = Some(line.time_ms);
-                                    }
-                                    ui.spacer();
+                                    ui.column(
+                                        BoxOpts::new().width(Size::Grow(1.0)).gap(2.0),
+                                        |ui| {
+                                            if is_active {
+                                                ui.heading(&line.text, 2);
+                                            } else if ui.button(
+                                                &line.text,
+                                                ButtonOpts::new().variant(ButtonVariant::Ghost),
+                                            ) {
+                                                seek = Some(line.time_ms);
+                                            }
+                                            if let Some(row) = translation {
+                                                ui.muted(row);
+                                            }
+                                        },
+                                    );
                                 },
                             );
                             if let Some(time_ms) = seek {

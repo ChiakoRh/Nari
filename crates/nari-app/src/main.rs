@@ -1067,6 +1067,15 @@ fn main() {
             }
         }
         state.refresh_lyrics();
+        // Screenshot aid: `NARI_TRANSLATE=1` asks for a translation once the
+        // lyrics are in.
+        if std::env::var_os("NARI_TRANSLATE").is_some()
+            && state.frame == 3
+            && state.lyrics_alt.is_none()
+            && state.lyrics_alt_rx.is_none()
+        {
+            state.request_lyrics_alt(false);
+        }
         // The edit page sets the flag inside its frame; the lookup needs the
         // form back in the state, which happens at the end of that frame.
         // Screenshot aid: `NARI_METADATA=1` runs the lookup on the open edit
