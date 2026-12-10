@@ -25,6 +25,30 @@ pub fn daily_plays(db: &Database, days: i64) -> Result<Vec<DayPlays>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// Plays per day over the last `days` days, empty days included. A chart
+/// needs the zeroes: without them two distant days are joined by a straight
+/// line that looks like steady listening in between.
+pub fn daily_plays_window(db: &Database, days: i64) -> Result<Vec<DayPlays>> {
+    let mut statement = db.conn.prepare(
+        "WITH RECURSIVE window(day) AS (
+             SELECT date('now', 'localtime', printf('-%d days', ?1))
+             UNION ALL
+             SELECT date(day, '+1 day') FROM window WHERE day < date('now', 'localtime')
+         )
+         SELECT window.day,
+                (SELECT count(*) FROM play_history
+                 WHERE date(created_at, 'unixepoch', 'localtime') = window.day)
+         FROM window ORDER BY window.day",
+    )?;
+    let rows = statement.query_map(params![days - 1], |row| {
+        Ok(DayPlays {
+            date: row.get(0)?,
+            plays: row.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 /// Plays per hour of the day (0 to 23), for the "when do you listen" chart.
 pub fn hour_histogram(db: &Database) -> Result<[i64; 24]> {
     let mut hours = [0i64; 24];
@@ -281,6 +305,12 @@ mod tests {
         let days = daily_plays(&db, 30).unwrap();
         assert_eq!(days.len(), 1);
         assert_eq!(days[0].plays, 3);
+
+        // The filled window keeps the empty days so the chart can draw them.
+        let window = daily_plays_window(&db, 30).unwrap();
+        assert_eq!(window.len(), 30);
+        assert_eq!(window.last().map(|day| day.plays), Some(3));
+        assert!(window[..29].iter().all(|day| day.plays == 0));
         assert_eq!(hour_histogram(&db).unwrap().iter().sum::<i64>(), 3);
 
         let totals = totals(&db).unwrap();

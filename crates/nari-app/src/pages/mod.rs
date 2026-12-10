@@ -10,6 +10,7 @@ pub mod now_playing;
 pub mod queue;
 pub mod search;
 pub mod settings;
+pub mod stats;
 
 use crate::state::{Page, State};
 use ryuko::{BoxOpts, Size, Ui};
@@ -36,6 +37,7 @@ pub fn draw(ui: &mut Ui, state: &mut State) {
         Page::Genres => library::genres(ui, state),
         Page::Folders => library::folders(ui, state),
         Page::Playlists => library::playlists(ui, state),
+        Page::Stats => stats::page(ui, state),
         Page::Favorites => library::favorites(ui, state),
         Page::History => library::history(ui, state),
         Page::Queue => queue::page(ui, state),

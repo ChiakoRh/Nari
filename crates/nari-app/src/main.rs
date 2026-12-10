@@ -494,6 +494,7 @@ fn parse_page(name: &str) -> Option<Page> {
         "genres" => Some(Page::Genres),
         "folders" => Some(Page::Folders),
         "playlists" => Some(Page::Playlists),
+        "stats" | "statistics" => Some(Page::Stats),
         "favorites" => Some(Page::Favorites),
         "history" => Some(Page::History),
         "queue" => Some(Page::Queue),

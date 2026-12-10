@@ -9,7 +9,10 @@
 use std::collections::HashMap;
 
 use nari_core::{
-    ipc::{Album, Artist, Folder, Genre, PlaybackStatus, PlayerState, Playlist, Song},
+    ipc::{
+        Album, Artist, DayPlays, Folder, Genre, ListeningTotals, PlaybackStatus, PlayerState,
+        Playlist, Song, TopEntry,
+    },
     lyrics::Lyrics,
     player::Player,
     queries,
@@ -50,6 +53,7 @@ pub enum Page {
     Genres,
     Folders,
     Playlists,
+    Stats,
     Favorites,
     History,
     Queue,
@@ -69,7 +73,7 @@ pub enum Page {
 impl Page {
     /// Sidebar entries. Detail pages are not listed; they are reached from a
     /// card or a row.
-    pub const NAV: [(Self, &'static str, &'static str); 9] = [
+    pub const NAV: [(Self, &'static str, &'static str); 10] = [
         (Self::Home, "Home", ryuko::icons::HOUSE),
         (Self::Search, "Search", ryuko::icons::SEARCH),
         (Self::Songs, "Songs", ryuko::icons::MUSIC),
@@ -78,6 +82,7 @@ impl Page {
         (Self::Artists, "Artists", ryuko::icons::USERS),
         (Self::Albums, "Albums", ryuko::icons::GRID_3X3),
         (Self::Genres, "Genres", ryuko::icons::TAG),
+        (Self::Stats, "Statistics", ryuko::icons::CHART_BAR),
         (Self::Settings, "Settings", ryuko::icons::SETTINGS),
     ];
 
@@ -91,6 +96,7 @@ impl Page {
             Self::Genres => "Genres",
             Self::Folders => "Folders",
             Self::Playlists => "Playlists",
+            Self::Stats => "Statistics",
             Self::Favorites => "Favorites",
             Self::History => "History",
             Self::Queue => "Queue",
@@ -291,6 +297,18 @@ impl Library {
     }
 }
 
+/// Everything the statistics page draws. Queried once when the page opens, not
+/// once per frame: the charts would otherwise re-read the whole history 60
+/// times a second.
+pub struct StatsData {
+    pub totals: ListeningTotals,
+    pub daily: Vec<DayPlays>,
+    pub hours: [i64; 24],
+    pub artists: Vec<TopEntry<Artist>>,
+    pub albums: Vec<TopEntry<Album>>,
+    pub genres: Vec<TopEntry<Genre>>,
+}
+
 /// A running volume ramp around play and pause. The clock is read every frame,
 /// so a dropped frame only makes the fade shorter, never wrong.
 pub struct Fade {
@@ -379,6 +397,8 @@ pub struct State {
 
     pub lyrics: Option<Lyrics>,
     pub lyrics_for: Option<i64>,
+    pub stats: Option<StatsData>,
+    stats_at: std::time::Instant,
     /// A network lyrics lookup started from the Lyrics page.
     pub lyrics_rx: Option<std::sync::mpsc::Receiver<(i64, Option<Lyrics>)>>,
     /// One shot per launch: fill in artist photos that were never fetched.
@@ -473,6 +493,8 @@ impl Default for State {
             frame: 0,
             lyrics: None,
             lyrics_for: None,
+            stats: None,
+            stats_at: std::time::Instant::now(),
             lyrics_rx: None,
             artists_fetched: false,
             resume_saved_frame: 0,
@@ -1124,6 +1146,31 @@ impl State {
                 self.toast("Removed from the library");
             }
         }
+    }
+
+    /// Re-reads the history behind the statistics page, at most every few
+    /// seconds.
+    pub fn refresh_stats(&mut self) {
+        if self.stats.is_some() && self.stats_at.elapsed() < std::time::Duration::from_secs(5) {
+            return;
+        }
+        let Some(db) = &self.db else {
+            return;
+        };
+        let Ok(totals) = nari_core::stats::totals(db) else {
+            return;
+        };
+        self.stats = Some(StatsData {
+            totals,
+            daily: nari_core::stats::daily_plays_window(db, 30).unwrap_or_default(),
+            hours: nari_core::stats::hour_histogram(db).unwrap_or([0; 24]),
+            // Six rows per list: eight pushes the columns past the bottom of
+            // a 760 pixel window and the page has to scroll for nothing.
+            artists: nari_core::stats::top_artists(db, 5).unwrap_or_default(),
+            albums: nari_core::stats::top_albums(db, 5).unwrap_or_default(),
+            genres: nari_core::stats::top_genres(db, 5).unwrap_or_default(),
+        });
+        self.stats_at = std::time::Instant::now();
     }
 
     fn song_path(&self, song_id: i64) -> Option<String> {
