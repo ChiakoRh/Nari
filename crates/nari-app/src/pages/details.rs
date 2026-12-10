@@ -183,6 +183,21 @@ pub fn song(ui: &mut Ui, state: &mut State, id: i64) {
                         state.add_to_playlist_song = Some(id);
                     }
                 });
+                // A title can name a guest the artist tags lost; offer to put
+                // that name back instead of editing the file by hand.
+                if let Some(featured) = nari_core::scan::featuring_artist(&song.title) {
+                    if !song.artists.iter().any(|artist| artist == &featured) {
+                        ui.row(BoxOpts::new().gap(6.0), |ui| {
+                            ui.muted("The title names a guest artist.");
+                            if ui.button(
+                                &format!("Add {featured}"),
+                                ButtonOpts::new().icon(icons::PLUS),
+                            ) {
+                                state.add_featured_artist(id, &featured);
+                            }
+                        });
+                    }
+                }
             });
         });
 

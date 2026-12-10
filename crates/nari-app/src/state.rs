@@ -2186,6 +2186,36 @@ impl State {
             Err(error) => self.toast(format!("Could not save the timing: {error}")),
         }
     }
+    /// Writes a guest named in the title into the artist list. The tag write
+    /// goes through the same path as the edit page, including the delayed write
+    /// when the file is the one playing.
+    pub fn add_featured_artist(&mut self, song_id: i64, name: &str) {
+        let Some(song) = self.library.song(song_id).cloned() else {
+            return;
+        };
+        let mut artists = song.artists.clone();
+        artists.push(name.to_string());
+        let edit = nari_core::tags::TagEdit {
+            artists: Some(artists),
+            ..nari_core::tags::TagEdit::default()
+        };
+        let playing = self.now_playing().map(|now| now.id) == Some(song_id);
+        let result = match &self.db {
+            Some(db) if playing => nari_core::tags::queue_write(db, song_id, &edit)
+                .map(|()| "Added; written when the song stops".to_string()),
+            Some(db) => nari_core::tags::write_file_tags(std::path::Path::new(&song.path), &edit)
+                .and_then(|()| {
+                    nari_core::scan::rescan_file(db, std::path::Path::new(&song.path)).map(|_| ())
+                })
+                .map(|()| format!("{name} added as an artist")),
+            None => Err(nari_core::NariError::Other("no database".into())),
+        };
+        match result {
+            Ok(message) => self.toast(message),
+            Err(error) => self.toast(format!("Could not write the artist: {error}")),
+        }
+    }
+
     /// Opens the lyrics text for editing. The buffer starts from what is on
     /// screen, so a fetched copy can be corrected and saved as a local file.
     pub fn begin_lyrics_edit(&mut self) {

@@ -18,6 +18,44 @@ pub struct ScanSummary {
     pub removed: u64,
 }
 
+/// The artist named in a title like `Song feat. Someone` or
+/// `Song (ft. Someone)`. The marker has to stand as its own word, so `Defeat`
+/// stays part of the title.
+pub fn featuring_artist(title: &str) -> Option<String> {
+    let lowered = title.to_lowercase();
+    for marker in ["featuring", "feat.", "ft."] {
+        let mut from = 0;
+        while let Some(found) = lowered[from..].find(marker) {
+            let at = from + found;
+            from = at + marker.len();
+            let before = lowered[..at].chars().next_back();
+            let word_start = matches!(before, None | Some(' ' | '(' | '[' | '-'));
+            if !word_start {
+                continue;
+            }
+            let rest = title[at + marker.len()..].trim();
+            // Trailers are common in Japanese titles: "feat. A／B", so the
+            // fullwidth slash ends the name just like " - " does.
+            let rest = rest
+                .trim_end_matches([')', ']', '}'])
+                .trim_end_matches(['.', ',', ';'])
+                .split(" - ")
+                .next()
+                .unwrap_or(rest)
+                .split('／')
+                .next()
+                .unwrap_or(rest)
+                .split(" / ")
+                .next()
+                .unwrap_or(rest)
+                .trim();
+            if !rest.is_empty() {
+                return Some(rest.to_string());
+            }
+        }
+    }
+    None
+}
 /// Split on separators that are surrounded by spaces. `AC/DC` and `A&B` stay
 /// intact, while `Artist A, Artist B` becomes two artists.
 pub fn split_artists(raw: &str) -> Vec<String> {
@@ -675,6 +713,24 @@ fn split_on_wide_gap(name: &str) -> (Option<String>, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_featuring_artist_is_found_in_the_title() {
+        assert_eq!(
+            featuring_artist("Cry Baby (feat. Someone)").as_deref(),
+            Some("Someone")
+        );
+        assert_eq!(
+            featuring_artist("Song ft. Another - Live").as_deref(),
+            Some("Another")
+        );
+        assert_eq!(
+            featuring_artist("可愛くてごめん feat. ちゅーたん（CV：早見沙織）／HoneyWorks")
+                .as_deref(),
+            Some("ちゅーたん（CV：早見沙織）")
+        );
+        assert_eq!(featuring_artist("Defeat"), None);
+    }
 
     #[test]
     fn split_artists_keeps_names_with_separators_inside() {
