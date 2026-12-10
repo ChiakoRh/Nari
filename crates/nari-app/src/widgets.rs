@@ -8,9 +8,9 @@
 
 use nari_core::ipc::Song;
 use ryuko::{
-    icons, AvatarOpts, BoxOpts, ButtonOpts, Canvas, CanvasOpts, CardOpts, Color, EmptyOpts,
-    GridColumn, GridOpts, GridState, ImageOpts, MenuItemOpts, Rect, SelectOpts, Size, TextAlign,
-    Texture, Token, Ui,
+    icons, AvatarOpts, BoxOpts, ButtonOpts, ButtonVariant, Canvas, CanvasOpts, CardOpts, Color,
+    EmptyOpts, GridColumn, GridOpts, GridState, ImageOpts, MenuItemOpts, Rect, SelectOpts, Size,
+    TextAlign, Texture, Token, Ui,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -341,6 +341,78 @@ pub(crate) fn row_menu(ui: &mut Ui, id: &str, song: &Song) -> Option<RowAction> 
     action
 }
 
+/// Actions for the checked rows. It reads the selection the grid reported last
+/// frame, which is why a tick makes it appear on the next frame.
+fn selection_bar(ui: &mut Ui, state: &mut State, ids: &[i64]) -> bool {
+    let selected: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|id| state.selection.contains(id))
+        .collect();
+    if selected.is_empty() {
+        return false;
+    }
+    let mut clear = false;
+    let songs: Vec<&nari_core::ipc::Song> = selected
+        .iter()
+        .filter_map(|id| state.library.song(*id))
+        .collect();
+    let all_favorite = !songs.is_empty() && songs.iter().all(|song| song.is_favorite);
+    let all_blacklisted = !songs.is_empty() && songs.iter().all(|song| song.is_blacklisted);
+
+    ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+        ui.secondary(&format!("{} selected", selected.len()));
+        if ui.button(
+            "Play",
+            ButtonOpts::new()
+                .icon(icons::PLAY)
+                .variant(ButtonVariant::Primary),
+        ) {
+            if let Some(first) = selected.first().copied() {
+                state.play_from(&selected, first);
+            }
+        }
+        if ui.button("Queue", ButtonOpts::new().icon(icons::LIST)) {
+            let added = state.queue_ids(&selected);
+            state.toast(format!("Added {added} tracks to the queue"));
+        }
+        if ui.button(
+            if all_favorite {
+                "Unfavorite"
+            } else {
+                "Favorite"
+            },
+            ButtonOpts::new().icon(icons::HEART),
+        ) {
+            let changed = state.favorite_ids(&selected, !all_favorite);
+            if all_favorite {
+                state.toast(format!("Removed {changed} tracks from favorites"));
+            } else {
+                state.toast(format!("Added {changed} tracks to favorites"));
+            }
+        }
+        if ui.button(
+            if all_blacklisted {
+                "Restore"
+            } else {
+                "Blacklist"
+            },
+            ButtonOpts::new().icon(icons::EYE_OFF),
+        ) {
+            let changed = state.blacklist_ids(&selected, !all_blacklisted);
+            if all_blacklisted {
+                state.toast(format!("{changed} tracks back in the library"));
+            } else {
+                state.toast(format!("{changed} tracks blacklisted"));
+            }
+        }
+        if ui.button("Clear", ButtonOpts::new().icon(icons::X)) {
+            clear = true;
+        }
+    });
+    ui.separator();
+    clear
+}
 /// A virtualized song list. `ids` is the visible order; clicking a row plays
 /// it, double clicking opens its page.
 pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
@@ -358,13 +430,37 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
         // lives there and is pushed to the right edge with a spacer.
         GridColumn::new("").width(56.0),
     ];
-    let mut grid = GridState::default();
+    // A different list owns a different selection, and the grid needs one
+    // flag per row.
+    if state.selection_ids != ids {
+        state.selection_ids = ids.to_vec();
+        state.selection.clear();
+        state.row_grid = GridState::new(ids.len());
+    } else if state.row_grid.selected.len() != ids.len() {
+        state.row_grid = GridState::new(ids.len());
+        state.selection.retain(|id| ids.contains(id));
+    }
+    // Screenshot aid: `NARI_SELECT=1` ticks the first rows so the selection
+    // bar can be captured without a mouse.
+    if state.selection.is_empty() && std::env::var_os("NARI_SELECT").is_some() && ids.len() > 3 {
+        state.selection = ids.iter().take(3).copied().collect();
+    }
+    for (index, id) in ids.iter().enumerate() {
+        state.row_grid.selected[index] = state.selection.contains(id);
+    }
+    let clear_selection = selection_bar(ui, state, ids);
+
+    // Taken out of the state so the closure can borrow the state mutably.
+    let mut grid = std::mem::take(&mut state.row_grid);
     ui.data_grid(
         "song_rows",
         &columns,
         ids.len() as i32,
         &mut grid,
-        GridOpts::new().row_height(SONG_ROW_HEIGHT).height(height),
+        GridOpts::new()
+            .row_height(SONG_ROW_HEIGHT)
+            .height(height)
+            .selectable(true),
         |ui, row, clicked_row| {
             let song_id = ids[row as usize];
             let Some(song) = state.library.song(song_id) else {
@@ -461,6 +557,18 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
             }
         },
     );
+    if clear_selection {
+        for flag in grid.selected.iter_mut() {
+            *flag = false;
+        }
+    }
+    state.selection = ids
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| grid.selected.get(*index).copied().unwrap_or(false))
+        .map(|(_, id)| *id)
+        .collect();
+    state.row_grid = grid;
 }
 
 pub fn album_tile(ui: &mut Ui, state: &mut State, album: &nari_core::ipc::Album, width: f32) {

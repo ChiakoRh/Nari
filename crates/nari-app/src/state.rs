@@ -526,6 +526,13 @@ pub struct State {
     watch_pending: Vec<std::path::PathBuf>,
     /// A job that only reports itself when it changed something.
     job_quiet: bool,
+    /// Checked rows of the song grid, in the list's order.
+    pub selection: Vec<i64>,
+    /// The list the selection belongs to; a different list drops it.
+    pub selection_ids: Vec<i64>,
+    /// The song grid's own state, kept across frames so shift ranges and the
+    /// keyboard cursor survive.
+    pub row_grid: GridState,
     pub rename_buffer: ryuko::TextBuffer,
     pub rename_for: Option<i64>,
     /// The play/pause volume ramp, when one is running.
@@ -611,6 +618,9 @@ impl Default for State {
             watch_roots: Vec::new(),
             watch_pending: Vec::new(),
             job_quiet: false,
+            selection: Vec::new(),
+            selection_ids: Vec::new(),
+            row_grid: GridState::new(0),
             resume_target: None,
             resume_tries: 0,
             lyrics_anchor: None,
@@ -1208,6 +1218,62 @@ impl State {
         }
     }
 
+    /// Appends every id to the queue. Returns how many had a path.
+    pub fn queue_ids(&mut self, ids: &[i64]) -> usize {
+        let mut added = 0;
+        for id in ids {
+            if let Some(path) = self.song_path(*id) {
+                self.queue
+                    .append(nari_core::queue::QueueEntry { song_id: *id, path });
+                added += 1;
+            }
+        }
+        added
+    }
+
+    /// Sets the favourite flag on a group and returns how many actually
+    /// changed, so a mixed selection reports the truth.
+    pub fn favorite_ids(&mut self, ids: &[i64], value: bool) -> usize {
+        let mut changed = 0;
+        for id in ids {
+            let Some(song) = self.library.song(*id).cloned() else {
+                continue;
+            };
+            if song.is_favorite == value {
+                continue;
+            }
+            if let Some(db) = &self.db {
+                let _ = queries::set_favorite(db, *id, value);
+            }
+            if let Some(entry) = self.library.songs.iter_mut().find(|song| song.id == *id) {
+                entry.is_favorite = value;
+            }
+            changed += 1;
+        }
+        changed
+    }
+
+    /// Same for the blacklist flag, which is why a blacklisted row can be
+    /// brought back in a group too.
+    pub fn blacklist_ids(&mut self, ids: &[i64], value: bool) -> usize {
+        let mut changed = 0;
+        for id in ids {
+            let Some(song) = self.library.song(*id).cloned() else {
+                continue;
+            };
+            if song.is_blacklisted == value {
+                continue;
+            }
+            if let Some(db) = &self.db {
+                let _ = nari_core::library::set_song_blacklisted(db, *id, value);
+            }
+            if let Some(entry) = self.library.songs.iter_mut().find(|song| song.id == *id) {
+                entry.is_blacklisted = value;
+            }
+            changed += 1;
+        }
+        changed
+    }
     /// What a row menu asked for. The song list reports the intent and this
     /// decides what it touches, so the widget does not reach into the database.
     pub fn apply_row_action(&mut self, ui: &mut Ui, action: RowAction, song_id: i64, ids: &[i64]) {
