@@ -3,11 +3,14 @@
 //! Home: shortcuts, quick picks as compact rows, then albums and artists.
 
 use nari_core::ipc::{Album, Song};
-use ryuko::{icons, BadgeOpts, BoxOpts, CardOpts, Color, ScrollOpts, Size, Token, Ui};
+use ryuko::{
+    icons, BadgeOpts, BoxOpts, ButtonOpts, ButtonVariant, CardOpts, Color, ScrollOpts, Size, Token,
+    Ui,
+};
 
 use crate::pages::frame;
 use crate::state::{Page, State};
-use crate::widgets::{album_tile, artist_tile, cover, row_menu, shorten};
+use crate::widgets::{album_tile, artist_tile, count_label, cover, row_menu, shorten};
 
 fn special_card(
     ui: &mut Ui,
@@ -133,6 +136,113 @@ fn quick_row(ui: &mut Ui, state: &mut State, song: &Song, ids: &[i64]) {
     }
 }
 
+/// The top of Home: the newest album as a tinted banner with its cover and a
+/// play button, the way Nora opens. The counts that used to sit in a loose
+/// heading line belong here.
+fn hero_bar(
+    ui: &mut Ui,
+    state: &mut State,
+    newest: Option<&Album>,
+    played: Option<&str>,
+    songs: usize,
+) {
+    let cover_tex = newest.and_then(|album| {
+        state
+            .library
+            .songs
+            .iter()
+            .find(|song| song.album.as_deref() == Some(album.title.as_str()))
+            .and_then(|song| state.cover(song))
+    });
+    // The banner takes the album's own accent at low alpha, so it reads as a
+    // tint of the cover instead of a second accent colour.
+    let tint = newest
+        .and_then(|album| {
+            state
+                .library
+                .songs
+                .iter()
+                .find(|song| song.album.as_deref() == Some(album.title.as_str()))
+                .and_then(|song| song.accent.as_deref())
+                .and_then(crate::theme::parse_hex)
+        })
+        .map(|(r, g, b)| Color::rgba(r, g, b, 56))
+        .unwrap_or_else(|| Color::token(Token::AccentSubtle));
+    let mut play = false;
+    let mut shuffle = false;
+    ui.boxed(
+        BoxOpts::new()
+            .width(Size::Fill)
+            .radius(18.0)
+            .pad(20.0)
+            .bg(tint),
+        |ui| {
+            ui.row(BoxOpts::new().width(Size::Fill).gap(20.0), |ui| {
+                cover(ui, cover_tex, 148.0, 12.0);
+                ui.column(
+                    BoxOpts::new()
+                        .width(Size::Grow(1.0))
+                        .height(Size::Fill)
+                        .gap(6.0),
+                    |ui| {
+                        ui.spacer();
+                        ui.muted("Welcome back");
+                        match newest {
+                            Some(album) => {
+                                ui.heading(&shorten(&album.title, 40), 1);
+                                ui.secondary(&shorten(&album.artist_names.join(", "), 60));
+                                ui.muted(&format!(
+                                    "{} · {songs} songs, {} albums, {} artists",
+                                    count_label(album.song_count as usize, "song", "songs"),
+                                    state.library.albums.len(),
+                                    state.library.artists.len()
+                                ));
+                            }
+                            None => {
+                                ui.heading("Your library is empty", 1);
+                                ui.secondary("Add a music folder in Settings to fill it.");
+                            }
+                        }
+                        if let Some(title) = played {
+                            ui.row(BoxOpts::new().gap(8.0), |ui| {
+                                ui.muted("Now playing");
+                                ui.badge(&shorten(title, 40), BadgeOpts::new());
+                            });
+                        }
+                        ui.row(BoxOpts::new().gap(8.0), |ui| {
+                            if newest.is_some()
+                                && ui.button(
+                                    "Play",
+                                    ButtonOpts::new()
+                                        .variant(ButtonVariant::Primary)
+                                        .icon(icons::PLAY),
+                                )
+                            {
+                                play = true;
+                            }
+                            if newest.is_some()
+                                && ui.button("Shuffle", ButtonOpts::new().icon(icons::SHUFFLE))
+                            {
+                                shuffle = true;
+                            }
+                        });
+                        ui.spacer();
+                    },
+                );
+            });
+        },
+    );
+    if let Some(album) = newest {
+        if play {
+            state.play_album(album.id);
+        }
+        if shuffle {
+            state.play_album(album.id);
+            state.queue.shuffle();
+            state.apply_queue();
+        }
+    }
+}
 pub fn page(ui: &mut Ui, state: &mut State) {
     // Newest eight without cloning or sorting the whole library: the clone was
     // the page's biggest per-frame allocation on a large collection.
@@ -161,18 +271,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         // One scroll for the whole page: nested scroll areas steal the wheel and
         // draw several scrollbars.
         ui.scroll(ScrollOpts::new().height(Size::Fill).gap(16.0), |ui| {
-            ui.heading("Welcome back", 1);
-            ui.secondary(&format!(
-                "{songs} songs, {} albums, {} artists",
-                state.library.albums.len(),
-                state.library.artists.len()
-            ));
-            if let Some(title) = &played {
-                ui.row(BoxOpts::new().gap(8.0), |ui| {
-                    ui.secondary("Now playing");
-                    ui.badge(title, BadgeOpts::new());
-                });
-            }
+            hero_bar(ui, state, albums.first(), played.as_deref(), songs);
 
             ui.row(BoxOpts::new().width(Size::Fill).gap(14.0), |ui| {
                 let favorites = state
