@@ -30,6 +30,19 @@ use ryuko::{
 use crate::state::{Page, State};
 use crate::widgets::{clock, count_label, cover, shorten};
 
+/// How long ago a notification arrived, in the shortest form that still reads.
+fn ago(elapsed: std::time::Duration) -> String {
+    let seconds = elapsed.as_secs();
+    if seconds < 60 {
+        "just now".to_string()
+    } else if seconds < 3_600 {
+        format!("{}m ago", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("{}h ago", seconds / 3_600)
+    } else {
+        format!("{}d ago", seconds / 86_400)
+    }
+}
 fn title_bar(ui: &mut Ui, state: &mut State) {
     ui.title_bar(
         "main-title",
@@ -45,6 +58,61 @@ fn title_bar(ui: &mut Ui, state: &mut State) {
             });
             ui.secondary(state.page.title());
             ui.row(BoxOpts::new().width(Size::Grow(1.0)), |_| {});
+            let unread = state
+                .notifications
+                .iter()
+                .filter(|entry| !entry.read)
+                .count();
+            let tip = if unread > 0 {
+                format!("{unread} new")
+            } else {
+                "Notifications".to_string()
+            };
+            if ui.icon_button(
+                icons::BELL,
+                ButtonOpts::new().tooltip(tip).selected(unread > 0),
+            ) {
+                for entry in &mut state.notifications {
+                    entry.read = true;
+                }
+                ui.popover_toggle("notifications");
+            }
+            let entries: Vec<(String, String)> = state
+                .notifications
+                .iter()
+                .rev()
+                .take(8)
+                .map(|entry| (entry.text.clone(), ago(entry.at.elapsed())))
+                .collect();
+            let mut clear = false;
+            // Screenshot aid: `NARI_NOTIFICATIONS=1` opens the panel without a
+            // click.
+            if std::env::var_os("NARI_NOTIFICATIONS").is_some() {
+                ui.popover_open("notifications");
+            }
+            ui.popover("notifications", PopoverOpts::new().width(320.0), |ui| {
+                if entries.is_empty() {
+                    ui.secondary("Nothing has happened yet.");
+                }
+                for (text, when) in &entries {
+                    ui.row(BoxOpts::new().width(Size::Fill).gap(12.0), |ui| {
+                        ui.text(&shorten(text, 48));
+                        ui.spacer();
+                        ui.muted(when);
+                    });
+                }
+                if !entries.is_empty() {
+                    ui.menu_separator();
+                    if ui.menu_item("Clear all", MenuItemOpts::new().icon(icons::TRASH_2)) {
+                        clear = true;
+                    }
+                }
+            });
+            if clear {
+                state.notifications.clear();
+                ui.popover_close("notifications");
+            }
+
             if !state.online {
                 ui.badge("Offline", ryuko::BadgeOpts::new());
             }

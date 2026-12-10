@@ -297,6 +297,15 @@ pub struct Toast {
     pub frame: u64,
 }
 
+/// One line of the notification panel. The panel keeps more than a toast does,
+/// which is the point of having it: the message is still there after the toast
+/// has gone.
+pub struct Notification {
+    pub text: String,
+    pub at: std::time::Instant,
+    pub read: bool,
+}
+
 /// Text fields for the tag editor, seeded from the song when the page opens.
 pub struct TagForm {
     pub song_id: i64,
@@ -512,6 +521,7 @@ pub struct State {
     /// `theme::apply_accent`.
     pub accent_applied: crate::theme::Applied,
     pub toasts: Vec<Toast>,
+    pub notifications: Vec<Notification>,
     pub frame: u64,
 
     pub lyrics: Option<Lyrics>,
@@ -650,6 +660,7 @@ impl Default for State {
             accent: None,
             accent_applied: None,
             toasts: Vec::new(),
+            notifications: Vec::new(),
             frame: 0,
             lyrics: None,
             lyrics_for: None,
@@ -778,8 +789,21 @@ impl State {
     }
 
     pub fn toast(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        // A message that ends in an ellipsis is a progress line, not news; the
+        // panel only keeps what has finished.
+        if !text.ends_with('…') {
+            self.notifications.push(Notification {
+                text: text.clone(),
+                at: std::time::Instant::now(),
+                read: false,
+            });
+            if self.notifications.len() > 40 {
+                self.notifications.remove(0);
+            }
+        }
         self.toasts.push(Toast {
-            text: text.into(),
+            text,
             frame: self.frame,
         });
         if self.toasts.len() > 3 {
