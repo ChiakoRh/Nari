@@ -516,6 +516,8 @@ pub struct State {
     pub delete_song: Option<i64>,
     /// Folder waiting to be ignored; ignoring drops its songs from the library.
     pub folder_to_ignore: Option<i64>,
+    /// A file or link a launch asked this instance to open.
+    pub open_request: Option<String>,
     /// Change notifications for the library folders, started after the first
     /// load.
     watch: Option<nari_core::watch::Watch>,
@@ -614,6 +616,7 @@ impl Default for State {
             playlist_cover_for: None,
             playlist_cover_picker: false,
             folder_to_ignore: None,
+            open_request: None,
             watch: None,
             watch_roots: Vec::new(),
             watch_pending: Vec::new(),
@@ -1673,6 +1676,42 @@ impl State {
         }
     }
 
+    /// Picks up a file another launch handed over through the request file.
+    pub fn poll_open_request(&mut self) {
+        if let Some(target) = nari_core::associate::take_request() {
+            self.open_request = Some(target);
+        }
+    }
+
+    /// Plays the file a launch or a `nari://` link named. Only a file the
+    /// library already knows can be played: an unknown path has no tag row to
+    /// show, and importing it silently would add its folder behind the user's
+    /// back.
+    pub fn apply_open_request(&mut self) {
+        let Some(target) = self.open_request.take() else {
+            return;
+        };
+        let Some(path) = nari_core::associate::open_target(&target) else {
+            return;
+        };
+        #[cfg(windows)]
+        let wanted = path.replace('/', "\\").to_lowercase();
+        #[cfg(not(windows))]
+        let wanted = path.to_lowercase();
+        let id = self
+            .library
+            .songs
+            .iter()
+            .find(|song| song.path.to_lowercase() == wanted)
+            .map(|song| song.id);
+        match id {
+            Some(id) => {
+                let ids: Vec<i64> = self.library.songs.iter().map(|song| song.id).collect();
+                self.play_from(&ids, id);
+            }
+            None => self.toast("That file is not in the library; add its folder in Settings"),
+        }
+    }
     /// Ignores a folder, or brings it back with a rescan. The job's
     /// completion reloads every list.
     pub fn ignore_folder(&mut self, folder_id: i64, value: bool) {

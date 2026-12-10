@@ -4,6 +4,7 @@
 
 pub mod artist_info;
 pub mod artwork;
+pub mod associate;
 pub mod autostart;
 pub mod backup;
 pub mod db;

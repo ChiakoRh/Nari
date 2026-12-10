@@ -640,14 +640,30 @@ fn main() {
     log::info!("nari starting");
     raise_process_priority();
 
+    let args: Vec<String> = std::env::args().collect();
+    let open_arg = args
+        .iter()
+        .skip(1)
+        .find(|argument| nari_core::associate::open_target(argument).is_some())
+        .cloned();
+
     // A second launch would share the database and the settings file with the
-    // first. Focus the window that is already running instead.
+    // first. Focus the window that is already running and hand it the file it
+    // was asked to open, because that instance owns every surface.
     if std::env::var_os("NARI_MULTI_INSTANCE").is_none() && !single_instance::acquire() {
+        if let Some(target) = &open_arg {
+            if let Err(error) = nari_core::associate::forward(target) {
+                log::warn!("could not forward {target}: {error}");
+            }
+        }
         log::info!("another Nari is running, exiting");
         return;
     }
-
-    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 && args[1] == "--register" {
+        nari_core::associate::register().expect("register the file types");
+        println!("registered");
+        return;
+    }
     if args.len() > 2 && args[1] == "--scan" {
         let db = Database::open().expect("open database");
         let summary = scan::scan_folder(&db, Path::new(&args[2]), DEFAULT_MUSIC_EXTENSIONS)
@@ -664,6 +680,7 @@ fn main() {
     }
 
     let mut state = State::default();
+    state.open_request = open_arg;
     if let Ok(page) = std::env::var("NARI_PAGE") {
         if let Some(found) = parse_page(&page) {
             state.page = found;
@@ -686,6 +703,8 @@ fn main() {
         state.frame += 1;
         theme::load_fonts(ui, &mut state);
         state.load(ui);
+        state.poll_open_request();
+        state.apply_open_request();
         state.sync_player();
         state.tick_fade();
         // Sorting happens while the page draws, so last frame's choice is what

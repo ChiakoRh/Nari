@@ -293,6 +293,28 @@ fn interface(ui: &mut Ui, state: &mut State) {
         }
         divider(ui);
 
+        option(
+            ui,
+            "Open music with Nari",
+            "Adds Nari to the Open with list for music files and registers the nari:// link. The current handler stays.",
+            |ui| {
+                if ui.button(
+                    if nari_core::associate::is_registered() {
+                        "Registered"
+                    } else {
+                        "Register"
+                    },
+                    ButtonOpts::new().icon(icons::LINK),
+                ) {
+                    match nari_core::associate::register() {
+                        Ok(()) => state.toast("Nari can open these files now"),
+                        Err(error) => state.toast(format!("Could not register: {error}")),
+                    }
+                }
+            },
+        );
+        divider(ui);
+
         if switch_option(
             ui,
             6,
