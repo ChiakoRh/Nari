@@ -43,6 +43,17 @@ pub enum RowAction {
     DeleteFile,
 }
 
+/// The state of the release check shown on the About page.
+#[derive(Debug, Clone, Default)]
+pub enum UpdateStatus {
+    #[default]
+    Idle,
+    Checking,
+    Current,
+    Available(nari_core::update::Release),
+    Failed(String),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Home,
@@ -518,6 +529,15 @@ pub struct State {
     pub folder_to_ignore: Option<i64>,
     /// A file or link a launch asked this instance to open.
     pub open_request: Option<String>,
+    /// The release check running off the UI thread.
+    pub update_rx:
+        Option<std::sync::mpsc::Receiver<Result<Option<nari_core::update::Release>, String>>>,
+    pub update_status: UpdateStatus,
+    /// True once the launch check has been started, so it runs once.
+    update_checked: bool,
+    /// Whether the running check was asked for by the user. A launch check
+    /// that fails stays quiet; a pressed button that fails says so.
+    update_announce: bool,
     /// Change notifications for the library folders, started after the first
     /// load.
     watch: Option<nari_core::watch::Watch>,
@@ -617,6 +637,10 @@ impl Default for State {
             playlist_cover_picker: false,
             folder_to_ignore: None,
             open_request: None,
+            update_rx: None,
+            update_status: UpdateStatus::Idle,
+            update_checked: false,
+            update_announce: false,
             watch: None,
             watch_roots: Vec::new(),
             watch_pending: Vec::new(),
@@ -1676,6 +1700,83 @@ impl State {
         }
     }
 
+    /// Asks GitHub for the newest release without blocking a frame.
+    pub fn check_for_update(&mut self, announce: bool) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_rx = Some(rx);
+        self.update_announce = announce;
+        self.update_status = UpdateStatus::Checking;
+        std::thread::spawn(move || {
+            let result = nari_core::update::check(env!("CARGO_PKG_VERSION"))
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+
+    pub fn poll_update(&mut self) {
+        let Some(rx) = &self.update_rx else {
+            return;
+        };
+        let announce = self.update_announce;
+        match rx.try_recv() {
+            Ok(Ok(release)) => {
+                self.update_rx = None;
+                self.update_announce = false;
+                match release {
+                    Some(release) => {
+                        self.toast(format!("Nari {} is available", release.version));
+                        self.update_status = UpdateStatus::Available(release);
+                    }
+                    None => {
+                        if announce {
+                            self.toast("Nari is up to date");
+                        }
+                        self.update_status = UpdateStatus::Current;
+                    }
+                }
+            }
+            Ok(Err(message)) => {
+                self.update_rx = None;
+                self.update_announce = false;
+                if announce {
+                    self.toast(format!("Update check failed: {message}"));
+                }
+                self.update_status = UpdateStatus::Failed(message);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.update_rx = None;
+                self.update_announce = false;
+            }
+        }
+    }
+
+    /// Starts the once-per-launch check.
+    pub fn start_update_check(&mut self) {
+        if self.update_checked {
+            return;
+        }
+        self.update_checked = true;
+        self.check_for_update(false);
+    }
+
+    /// Opens a link in the system browser.
+    pub fn open_url(&mut self, url: &str) {
+        #[cfg(windows)]
+        let spawned = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn();
+        #[cfg(target_os = "macos")]
+        let spawned = std::process::Command::new("open").arg(url).spawn();
+        #[cfg(all(not(windows), not(target_os = "macos")))]
+        let spawned = std::process::Command::new("xdg-open").arg(url).spawn();
+        if let Err(error) = spawned {
+            self.toast(format!("Could not open the browser: {error}"));
+        }
+    }
     /// Picks up a file another launch handed over through the request file.
     pub fn poll_open_request(&mut self) {
         if let Some(target) = nari_core::associate::take_request() {

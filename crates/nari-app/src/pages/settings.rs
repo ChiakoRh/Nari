@@ -11,9 +11,9 @@ use ryuko::{
 };
 
 use crate::pages::frame;
-use crate::state::State;
+use crate::state::{State, UpdateStatus};
 use crate::theme;
-use crate::widgets::{count_label, page_header};
+use crate::widgets::{count_label, page_header, shorten};
 
 const TABS: [&str; 8] = [
     "Appearance",
@@ -956,6 +956,47 @@ fn about(ui: &mut Ui, state: &mut State) {
         );
         divider(ui);
 
+        let (detail, label) = match &state.update_status {
+            UpdateStatus::Idle => (
+                "Ask GitHub whether a newer release is out.".to_string(),
+                "Check now",
+            ),
+            UpdateStatus::Checking => (
+                "Checking GitHub for a newer release…".to_string(),
+                "Checking",
+            ),
+            UpdateStatus::Current => ("This is the newest release.".to_string(), "Check again"),
+            UpdateStatus::Available(release) => (
+                format!("Version {} is available.", release.version),
+                "Check again",
+            ),
+            UpdateStatus::Failed(message) => (format!("The check failed: {message}"), "Try again"),
+        };
+        option(ui, "Updates", &detail, |ui| {
+            if ui.button(label, ButtonOpts::new().icon(icons::ROTATE_CCW)) {
+                state.check_for_update(true);
+            }
+        });
+        if let UpdateStatus::Available(release) = state.update_status.clone() {
+            ui.row(
+                BoxOpts::new().width(Size::Fill).gap(12.0).pad_xy(0.0, 6.0),
+                |ui| {
+                    ui.column(BoxOpts::new().gap(2.0).width(Size::Fill), |ui| {
+                        ui.text(&release.name);
+                        for line in release.notes.lines().take(6) {
+                            let line = line.trim().trim_start_matches(['#', '-', '*']).trim();
+                            if !line.is_empty() {
+                                ui.secondary(&shorten(line, 96));
+                            }
+                        }
+                    });
+                    if ui.button("Open release", ButtonOpts::new().icon(icons::EXTERNAL_LINK)) {
+                        state.open_url(&release.url);
+                    }
+                },
+            );
+        }
+        divider(ui);
         option(
             ui,
             "Credits",

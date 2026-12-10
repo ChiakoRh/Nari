@@ -703,6 +703,7 @@ fn main() {
         state.frame += 1;
         theme::load_fonts(ui, &mut state);
         state.load(ui);
+        state.start_update_check();
         state.poll_open_request();
         state.apply_open_request();
         state.sync_player();
@@ -771,6 +772,7 @@ fn main() {
             };
         }
         state.poll_watch();
+        state.poll_update();
         state.poll_jobs(ui);
         demo_queue(&mut state);
         state.refresh_lyrics();

@@ -22,6 +22,7 @@ pub mod smart;
 pub mod stats;
 pub mod tags;
 pub mod trash;
+pub mod update;
 pub mod watch;
 
 pub use db::Database;
