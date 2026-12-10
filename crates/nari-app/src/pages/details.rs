@@ -354,8 +354,20 @@ pub fn song_edit(ui: &mut Ui, state: &mut State, id: i64) {
     };
 
     frame(ui, |ui| {
-        ui.heading("Edit tags", 1);
-        ui.muted(&shorten(&song.path, 90));
+        ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+            ui.column(BoxOpts::new().width(Size::Grow(1.0)).gap(2.0), |ui| {
+                ui.heading("Edit tags", 1);
+                ui.muted(&shorten(&song.path, 90));
+            });
+            if ui.button(
+                "Search online",
+                ButtonOpts::new()
+                    .icon(icons::GLOBE)
+                    .tooltip("Fill the fields from a catalog match"),
+            ) {
+                state.metadata_search_requested = true;
+            }
+        });
         ui.separator();
 
         let mut save = false;

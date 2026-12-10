@@ -12,6 +12,7 @@ pub mod http;
 pub mod lastfm;
 pub mod library;
 pub mod lyrics;
+pub mod metadata;
 pub mod paths;
 pub mod player;
 pub mod queries;

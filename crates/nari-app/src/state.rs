@@ -533,6 +533,14 @@ pub struct State {
     stats_at: std::time::Instant,
     /// A network lyrics lookup started from the Lyrics page.
     pub lyrics_rx: Option<std::sync::mpsc::Receiver<(i64, Option<Lyrics>)>>,
+    /// A metadata lookup started from the song edit page.
+    pub metadata_rx: Option<std::sync::mpsc::Receiver<(i64, Vec<nari_core::metadata::Candidate>)>>,
+    /// Song the metadata dialog belongs to; the candidates are its result.
+    pub metadata_for: Option<i64>,
+    pub metadata_results: Vec<nari_core::metadata::Candidate>,
+    /// Set by the song edit page; the frame loop turns it into a lookup once
+    /// the form has been put back into the state.
+    pub metadata_search_requested: bool,
     /// One shot per launch: fill in artist photos that were never fetched.
     artists_fetched: bool,
     /// Playback position is written to `resume.json` now and then, and read
@@ -676,6 +684,10 @@ impl Default for State {
             stats: None,
             stats_at: std::time::Instant::now(),
             lyrics_rx: None,
+            metadata_rx: None,
+            metadata_for: None,
+            metadata_results: Vec::new(),
+            metadata_search_requested: false,
             artists_fetched: false,
             resume_saved_frame: 0,
             resume_restored: false,
@@ -1793,6 +1805,21 @@ impl State {
     }
 
     pub fn poll_jobs(&mut self, ui: &mut ryuko::Ui) {
+        if let Some(rx) = &self.metadata_rx {
+            match rx.try_recv() {
+                Ok((song_id, candidates)) => {
+                    self.metadata_rx = None;
+                    self.metadata_for = Some(song_id);
+                    self.metadata_results = candidates;
+                    if self.metadata_results.is_empty() {
+                        self.metadata_for = None;
+                        self.toast("No metadata matched this track");
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.metadata_rx = None,
+            }
+        }
         if let Some(rx) = &self.lyrics_rx {
             match rx.try_recv() {
                 Ok((song_id, lyrics)) => {
@@ -2091,6 +2118,63 @@ impl State {
         self.lyrics_edit_for = None;
     }
 
+    /// Asks the online catalog for this song's metadata. The candidates land in
+    /// `metadata_results` and the dialog on the song edit page picks one.
+    pub fn search_metadata(&mut self) {
+        let Some(song) = self.library.song(self.song_for_edit()).cloned() else {
+            self.toast("Open a song's tags before searching");
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.metadata_rx = Some(rx);
+        self.toast("Searching metadata…");
+        std::thread::spawn(move || {
+            let candidates = nari_core::metadata::search(
+                &song.title,
+                song.artists.first().map(String::as_str).unwrap_or(""),
+                8,
+            )
+            .unwrap_or_default();
+            let _ = tx.send((song.id, candidates));
+        });
+    }
+
+    /// Copies a candidate into the open tag form. Nothing is written until the
+    /// page's Save runs, so every field can still be corrected or cleared.
+    pub fn apply_candidate(&mut self, candidate: &nari_core::metadata::Candidate) {
+        let Some(form) = &mut self.tag_form else {
+            return;
+        };
+        form.title.set(&candidate.title);
+        if !candidate.artist.is_empty() {
+            form.artists.set(&candidate.artist);
+            form.album_artists.set(&candidate.artist);
+        }
+        if !candidate.album.is_empty() {
+            form.album.set(&candidate.album);
+        }
+        if let Some(year) = candidate.year {
+            form.year.set(&year.to_string());
+        }
+        if let Some(track) = candidate.track_number {
+            form.track.set(&track.to_string());
+        }
+        if !candidate.genre.is_empty() {
+            form.genres.set(&candidate.genre);
+        }
+        self.metadata_for = None;
+        self.toast("Fields filled in; check them and save");
+    }
+
+    /// The song the tag form is editing, or the one playing when no form is
+    /// open.
+    fn song_for_edit(&self) -> i64 {
+        self.tag_form
+            .as_ref()
+            .map(|form| form.song_id)
+            .or_else(|| self.now_playing().map(|song| song.id))
+            .unwrap_or_default()
+    }
     /// Asks the configured online provider for the current song's lyrics. The
     /// request runs off the UI thread; `poll_jobs` puts the result in place.
     pub fn fetch_lyrics_online(&mut self) {

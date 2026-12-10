@@ -566,6 +566,41 @@ fn overlays(ui: &mut Ui, state: &mut State) {
         }
     }
 
+    if let Some(song_id) = state.metadata_for {
+        let candidates = state.metadata_results.clone();
+        let mut open = true;
+        let mut chosen: Option<usize> = None;
+        ui.dialog(
+            "Online metadata",
+            &mut open,
+            ryuko::DialogOpts::new().description(
+                "Pick the match to copy into the fields. Nothing is written until you save.",
+            ),
+            |ui| {
+                if candidates.is_empty() {
+                    ui.secondary("No match came back; the network may be down.");
+                }
+                ui.column(BoxOpts::new().width(Size::Fill).gap(4.0), |ui| {
+                    for (index, candidate) in candidates.iter().enumerate() {
+                        if ui.button(&shorten(&candidate.label(), 70), ButtonOpts::new()) {
+                            chosen = Some(index);
+                        }
+                    }
+                });
+            },
+        );
+        if let Some(index) = chosen {
+            if let Some(candidate) = candidates.get(index) {
+                state.apply_candidate(candidate);
+            }
+        } else if !open {
+            state.metadata_for = None;
+        }
+        if state.tag_form.as_ref().map(|form| form.song_id) != Some(song_id) {
+            state.metadata_for = None;
+        }
+    }
+
     if let Some(from) = state.merge_artist_from {
         let Some(source) = state.library.artist(from).cloned() else {
             state.merge_artist_from = None;
@@ -1004,6 +1039,21 @@ fn main() {
         state.poll_jobs(ui);
         demo_queue(&mut state);
         state.refresh_lyrics();
+        // The edit page sets the flag inside its frame; the lookup needs the
+        // form back in the state, which happens at the end of that frame.
+        // Screenshot aid: `NARI_METADATA=1` runs the lookup on the open edit
+        // page once.
+        if std::env::var_os("NARI_METADATA").is_some()
+            && state.frame == 3
+            && state.metadata_rx.is_none()
+            && state.metadata_for.is_none()
+        {
+            state.metadata_search_requested = true;
+        }
+        if state.metadata_search_requested {
+            state.metadata_search_requested = false;
+            state.search_metadata();
+        }
         // Screenshot aid: `NARI_LYRICS_EDIT=1` opens the editor once, on the
         // demo track, because the playhead only exists after the first frame.
         if std::env::var_os("NARI_LYRICS_EDIT").is_some()
