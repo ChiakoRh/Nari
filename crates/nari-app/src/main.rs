@@ -1004,6 +1004,14 @@ fn main() {
         state.poll_jobs(ui);
         demo_queue(&mut state);
         state.refresh_lyrics();
+        // Screenshot aid: `NARI_LYRICS_EDIT=1` opens the editor once, on the
+        // demo track, because the playhead only exists after the first frame.
+        if std::env::var_os("NARI_LYRICS_EDIT").is_some()
+            && state.frame == 3
+            && state.lyrics_edit.is_none()
+        {
+            state.begin_lyrics_edit();
+        }
         // Debug aid: `NARI_PLAY=1` starts the first library song, so playback
         // cost can be measured without a click.
         if std::env::var("NARI_PLAY").is_ok() && state.frame == 4 && !state.playing {

@@ -24,6 +24,11 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         });
         return;
     };
+    // A different track means the open editor is about to write over someone
+    // else's file.
+    if state.lyrics_edit_for.is_some() && state.lyrics_edit_for != Some(song.id) {
+        state.cancel_lyrics_edit();
+    }
     let texture = state.cover(&song);
 
     frame(ui, |ui| {
@@ -39,9 +44,41 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             if ui.button("Now playing", ButtonOpts::new().icon(icons::MAXIMIZE_2)) {
                 state.navigate(crate::state::Page::Fullscreen);
             }
+            if state.lyrics_edit.is_none()
+                && ui.button("Edit lyrics", ButtonOpts::new().icon(icons::PENCIL))
+            {
+                state.begin_lyrics_edit();
+            }
         });
         ui.separator();
 
+        if let Some(buffer) = &mut state.lyrics_edit {
+            ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                ui.secondary("One [mm:ss.xx] line before each lyric line.");
+                ui.spacer();
+            });
+            ui.textarea(
+                "lyrics-edit",
+                buffer,
+                ryuko::InputOpts::new().placeholder("[00:12.34]First line"),
+            );
+            let mut save = false;
+            let mut cancel = false;
+            ui.row(BoxOpts::new().gap(8.0), |ui| {
+                if ui.button("Save", ButtonOpts::new().variant(ButtonVariant::Primary)) {
+                    save = true;
+                }
+                if ui.button("Cancel", ButtonOpts::new().variant(ButtonVariant::Ghost)) {
+                    cancel = true;
+                }
+            });
+            if save {
+                state.save_lyrics_edit();
+            } else if cancel {
+                state.cancel_lyrics_edit();
+            }
+            return;
+        }
         let position_ms = (state.position * 1000.0) as i64;
         match state.lyrics.clone() {
             Some(lyrics) if !lyrics.is_empty() => {

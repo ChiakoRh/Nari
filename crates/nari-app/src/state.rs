@@ -558,6 +558,10 @@ pub struct State {
     /// Song and active line the lyrics list last scrolled to, so a manual
     /// scroll is not pulled back on every frame.
     pub lyrics_anchor: Option<(i64, usize)>,
+    /// The `.lrc` text while the lyrics page is in edit mode.
+    pub lyrics_edit: Option<ryuko::TextBuffer>,
+    /// The song the edit was opened for, so a track change drops it.
+    pub lyrics_edit_for: Option<i64>,
     pub tag_form: Option<TagForm>,
     pub add_to_playlist_song: Option<i64>,
     /// Song whose file is waiting for the confirmation dialog.
@@ -701,6 +705,8 @@ impl Default for State {
             resume_target: None,
             resume_tries: 0,
             lyrics_anchor: None,
+            lyrics_edit: None,
+            lyrics_edit_for: None,
             tag_form: None,
             add_to_playlist_song: None,
             delete_song: None,
@@ -2038,6 +2044,51 @@ impl State {
                 Err(error) => format!("Artist info failed: {error}"),
             }
         });
+    }
+
+    /// Opens the lyrics text for editing. The buffer starts from what is on
+    /// screen, so a fetched copy can be corrected and saved as a local file.
+    pub fn begin_lyrics_edit(&mut self) {
+        let Some(song_id) = self.now_playing().map(|song| song.id) else {
+            return;
+        };
+        let text = self
+            .lyrics
+            .as_ref()
+            .and_then(nari_core::lyrics::to_lrc)
+            .unwrap_or_default();
+        self.lyrics_edit = Some(ryuko::TextBuffer::with_capacity(&text, 64 * 1024));
+        self.lyrics_edit_for = Some(song_id);
+    }
+
+    /// Writes the edited text beside the audio file and reads it back, so the
+    /// page shows exactly what was saved.
+    pub fn save_lyrics_edit(&mut self) {
+        let Some(song_id) = self.lyrics_edit_for else {
+            return;
+        };
+        let Some(song) = self.library.song(song_id).cloned() else {
+            self.cancel_lyrics_edit();
+            return;
+        };
+        let Some(buffer) = &self.lyrics_edit else {
+            return;
+        };
+        let text = buffer.as_str().to_string();
+        match nari_core::lyrics::save_lrc(std::path::Path::new(&song.path), &text) {
+            Ok(()) => {
+                self.lyrics = nari_core::lyrics::local_lyrics(std::path::Path::new(&song.path));
+                self.lyrics_anchor = None;
+                self.cancel_lyrics_edit();
+                self.toast("Lyrics saved");
+            }
+            Err(error) => self.toast(format!("Could not save the lyrics: {error}")),
+        }
+    }
+
+    pub fn cancel_lyrics_edit(&mut self) {
+        self.lyrics_edit = None;
+        self.lyrics_edit_for = None;
     }
 
     /// Asks the configured online provider for the current song's lyrics. The
