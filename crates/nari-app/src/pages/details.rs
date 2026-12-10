@@ -560,6 +560,10 @@ pub fn artist(ui: &mut Ui, state: &mut State, id: i64) {
             ) {
                 state.fetch_artist_info(id);
             }
+            if ui.button("Merge into...", ButtonOpts::new().icon(icons::USERS)) {
+                state.merge_filter = ryuko::TextBuffer::new("");
+                state.merge_artist_from = Some(id);
+            }
         });
         let matching: Vec<(i64, String)> = state
             .library

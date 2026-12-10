@@ -502,6 +502,9 @@ pub struct State {
     pub lastfm_key: ryuko::TextBuffer,
     pub discord_id: ryuko::TextBuffer,
     pub new_playlist: ryuko::TextBuffer,
+    /// Artist whose credits a merge dialog is moving somewhere else.
+    pub merge_artist_from: Option<i64>,
+    pub merge_filter: ryuko::TextBuffer,
     pub smart_name: ryuko::TextBuffer,
     pub smart_value: ryuko::TextBuffer,
     pub smart_field: i32,
@@ -644,6 +647,8 @@ impl Default for State {
             lastfm_key: ryuko::TextBuffer::new(""),
             discord_id: ryuko::TextBuffer::new(""),
             new_playlist: ryuko::TextBuffer::new(""),
+            merge_artist_from: None,
+            merge_filter: ryuko::TextBuffer::new(""),
             smart_name: ryuko::TextBuffer::new(""),
             smart_value: ryuko::TextBuffer::new(""),
             smart_field: 0,

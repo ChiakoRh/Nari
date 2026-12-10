@@ -184,6 +184,36 @@ pub fn set_folder_blacklisted(db: &Database, folder_id: i64, value: bool) -> Res
     Ok(removed)
 }
 
+/// Folds one artist into another: every song and album credit that named
+/// `from` now names `into`, and the empty `from` row is dropped. Returns how
+/// many songs were credited to the artist being folded in.
+pub fn merge_artists(db: &Database, from: i64, into: i64) -> Result<usize> {
+    if from == into {
+        return Ok(0);
+    }
+    let now = crate::db::now_secs();
+    let transaction = db.conn.unchecked_transaction()?;
+    // The join tables are keyed by (artist, song) and (album, artist), so a
+    // song already credited to both sides keeps one row instead of failing.
+    transaction.execute(
+        "INSERT OR IGNORE INTO artists_songs (artist_id, song_id, created_at)
+         SELECT ?1, song_id, ?3 FROM artists_songs WHERE artist_id = ?2",
+        params![into, from, now],
+    )?;
+    transaction.execute(
+        "INSERT OR IGNORE INTO albums_artists (album_id, artist_id)
+         SELECT album_id, ?1 FROM albums_artists WHERE artist_id = ?2",
+        params![into, from],
+    )?;
+    let moved: i64 = transaction.query_row(
+        "SELECT count(*) FROM artists_songs WHERE artist_id = ?1",
+        params![from],
+        |row| row.get(0),
+    )?;
+    transaction.execute("DELETE FROM artists WHERE id = ?1", params![from])?;
+    transaction.commit()?;
+    Ok(moved as usize)
+}
 /// Songs that look like the same track: same lowercased title and at least one
 /// matching artist. Each group is one duplicate set.
 pub fn duplicate_groups(db: &Database) -> Result<Vec<Vec<nari_ipc::Song>>> {
@@ -242,5 +272,104 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = Database::open_at(&dir.join("test.db")).unwrap();
         assert!(search(&db, "  ", 10).unwrap().is_empty());
+    }
+
+    fn test_db(name: &str) -> Database {
+        let dir = std::env::temp_dir().join(format!("nari-library-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Database::open_at(&dir.join("test.db")).unwrap()
+    }
+
+    fn insert_artist(db: &Database, name: &str) -> i64 {
+        let now = crate::db::now_secs();
+        db.conn
+            .execute(
+                "INSERT INTO artists (name, name_ci, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+                params![name, name.to_lowercase(), now],
+            )
+            .unwrap();
+        db.conn.last_insert_rowid()
+    }
+
+    fn insert_song(db: &Database, path: &str, title: &str) -> i64 {
+        let now = crate::db::now_secs();
+        db.conn
+            .execute(
+                "INSERT INTO songs (path, title, title_ci, is_blacklisted_updated_at,
+                 is_favorite_updated_at, file_created_at, file_modified_at, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4, ?4, ?4, ?4, ?4)",
+                params![path, title, title.to_lowercase(), now],
+            )
+            .unwrap();
+        db.conn.last_insert_rowid()
+    }
+    #[test]
+    fn merging_an_artist_moves_its_credits_and_drops_the_empty_row() {
+        let db = test_db("merge");
+        let now = crate::db::now_secs();
+        let old = insert_artist(&db, "Hige Dandism");
+        let target = insert_artist(&db, "OFFICIAL HIGE DANDISM");
+        let first = insert_song(&db, "C:/Music/a.flac", "A");
+        let second = insert_song(&db, "C:/Music/b.flac", "B");
+
+        // The first song is already credited to both, which the merge has to
+        // survive without a duplicate key.
+        for (artist, song) in [(old, first), (target, first), (old, second)] {
+            db.conn
+                .execute(
+                    "INSERT INTO artists_songs (artist_id, song_id, created_at) VALUES (?1, ?2, ?3)",
+                    params![artist, song, now],
+                )
+                .unwrap();
+        }
+        db.conn
+            .execute(
+                "INSERT INTO albums (title, title_ci, created_at, updated_at) VALUES ('A', 'a', ?1, ?1)",
+                params![now],
+            )
+            .unwrap();
+        let album = db.conn.last_insert_rowid();
+        for artist in [old, target] {
+            db.conn
+                .execute(
+                    "INSERT INTO albums_artists (album_id, artist_id) VALUES (?1, ?2)",
+                    params![album, artist],
+                )
+                .unwrap();
+        }
+
+        let moved = merge_artists(&db, old, target).unwrap();
+        assert_eq!(moved, 2);
+
+        let left: i64 = db
+            .conn
+            .query_row(
+                "SELECT count(*) FROM artists WHERE id = ?1",
+                params![old],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+
+        let credited: i64 = db
+            .conn
+            .query_row(
+                "SELECT count(*) FROM artists_songs WHERE artist_id = ?1",
+                params![target],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(credited, 2);
+
+        let album_rows: i64 = db
+            .conn
+            .query_row(
+                "SELECT count(*) FROM albums_artists WHERE artist_id = ?1",
+                params![target],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(album_rows, 1);
     }
 }

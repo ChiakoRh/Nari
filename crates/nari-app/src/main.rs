@@ -566,6 +566,86 @@ fn overlays(ui: &mut Ui, state: &mut State) {
         }
     }
 
+    if let Some(from) = state.merge_artist_from {
+        let Some(source) = state.library.artist(from).cloned() else {
+            state.merge_artist_from = None;
+            return;
+        };
+        let mut open = true;
+        let mut chosen: Option<i64> = None;
+        let mut cancelled = false;
+        ui.dialog(
+            "Merge artist",
+            &mut open,
+            ryuko::DialogOpts::new(),
+            |ui| {
+                ui.secondary(&format!(
+                    "Every song and album credited to {} will now name the artist you pick, and {} will be removed from the list.",
+                    source.name, source.name
+                ));
+                ui.input(
+                    "merge-filter",
+                    &mut state.merge_filter,
+                    ryuko::InputOpts::new().placeholder("Find an artist"),
+                );
+                let needle = state.merge_filter.as_str().to_lowercase();
+                let matches: Vec<(i64, String)> = state
+                    .library
+                    .artists
+                    .iter()
+                    .filter(|artist| artist.id != from)
+                    .filter(|artist| needle.is_empty() || artist.name.to_lowercase().contains(&needle))
+                    .take(12)
+                    .map(|artist| (artist.id, artist.name.clone()))
+                    .collect();
+                ui.column(BoxOpts::new().gap(4.0), |ui| {
+                    for (target, name) in &matches {
+                        if ui.button(name, ButtonOpts::new().icon(icons::USERS)) {
+                            chosen = Some(*target);
+                        }
+                    }
+                });
+                if matches.is_empty() {
+                    ui.muted("No artist matches that name.");
+                }
+                if ui.button("Cancel", ButtonOpts::new().variant(ButtonVariant::Ghost)) {
+                    cancelled = true;
+                }
+            },
+        );
+        if let Some(target) = chosen {
+            if let Some(db) = &state.db {
+                match nari_core::library::merge_artists(db, from, target) {
+                    Ok(moved) => {
+                        state.toast(format!(
+                            "Merged {} into another artist",
+                            count_label(moved, "song", "songs")
+                        ));
+                        let target_name = state
+                            .library
+                            .artist(target)
+                            .map(|artist| artist.name.clone());
+                        state.merge_artist_from = None;
+                        state.reload(ui);
+                        if let Some(name) = target_name {
+                            if let Some(id) = state
+                                .library
+                                .artists
+                                .iter()
+                                .find(|artist| artist.name == name)
+                                .map(|artist| artist.id)
+                            {
+                                state.navigate(Page::ArtistInfo(id));
+                            }
+                        }
+                    }
+                    Err(error) => state.toast(format!("Merge failed: {error}")),
+                }
+            }
+        } else if cancelled || !open {
+            state.merge_artist_from = None;
+        }
+    }
     if let Some(song_id) = state.delete_song {
         let song = state.library.song(song_id).cloned();
         let mut open = true;
@@ -825,6 +905,13 @@ fn main() {
     if let Ok(page) = std::env::var("NARI_PAGE") {
         if let Some(found) = parse_page(&page) {
             state.page = found;
+        }
+    }
+    // Screenshot aid: `NARI_MERGE=1` opens the merge dialog for the artist
+    // page already on screen.
+    if std::env::var_os("NARI_MERGE").is_some() {
+        if let Page::ArtistInfo(id) = state.page {
+            state.merge_artist_from = Some(id);
         }
     }
     // Screenshot aid: `NARI_SETTINGS_TAB=1` opens a settings tab without a click.
