@@ -12,6 +12,7 @@ mod pages;
 mod placement;
 mod power;
 mod scrobble;
+mod shortcuts;
 mod single_instance;
 mod state;
 mod theme;
@@ -345,40 +346,89 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
 }
 
 /// Global shortcuts. Skipped while a text field has the keyboard.
+/// The combination bound to an action, with the shipped default as fallback.
+fn chord(state: &State, action: &str) -> (Mods, Key) {
+    let default = nari_core::settings::SHORTCUT_ACTIONS
+        .iter()
+        .find(|(id, _, _)| *id == action)
+        .map(|(_, _, key)| *key)
+        .unwrap_or("");
+    let combo = state.key_combo(action, default);
+    (combo.mods, combo.key)
+}
+
 fn shortcuts(ui: &mut Ui, state: &mut State) {
     if ui.wants_keyboard() {
         return;
     }
-    if ui.key_pressed(Key::Space) {
+    let (mods, key) = chord(state, "play_pause");
+    if ui.shortcut(mods, key) {
         state.play_pause();
     }
-    if ui.shortcut(Mods::PRIMARY, Key::Left) {
+    let (mods, key) = chord(state, "previous");
+    if ui.shortcut(mods, key) {
         state.previous();
     }
-    if ui.shortcut(Mods::PRIMARY, Key::Right) {
+    let (mods, key) = chord(state, "next");
+    if ui.shortcut(mods, key) {
         state.next();
     }
-    if ui.shortcut(Mods::PRIMARY, Key::Up) {
+    let step = state.settings.seek_interval_secs as f64;
+    let (mods, key) = chord(state, "back_10s");
+    if ui.shortcut(mods, key) {
+        state.nudge_seek(-step);
+    }
+    let (mods, key) = chord(state, "forward_10s");
+    if ui.shortcut(mods, key) {
+        state.nudge_seek(step);
+    }
+    let (mods, key) = chord(state, "volume_up");
+    if ui.shortcut(mods, key) {
         let volume = (state.volume + 5.0).min(100.0);
         state.set_volume(volume);
     }
-    if ui.shortcut(Mods::PRIMARY, Key::Down) {
+    let (mods, key) = chord(state, "volume_down");
+    if ui.shortcut(mods, key) {
         let volume = (state.volume - 5.0).max(0.0);
         state.set_volume(volume);
     }
-    if ui.shortcut(Mods::PRIMARY, Key::F) {
-        state.navigate(Page::Search);
+    let (mods, key) = chord(state, "mute");
+    if ui.shortcut(mods, key) {
+        state.toggle_mute();
     }
-    if ui.shortcut(Mods::PRIMARY, Key::Q) {
-        state.navigate(Page::Queue);
+    let (mods, key) = chord(state, "shuffle");
+    if ui.shortcut(mods, key) {
+        state.toggle_shuffle();
     }
-    if ui.shortcut(Mods::PRIMARY, Key::L) {
+    let (mods, key) = chord(state, "repeat");
+    if ui.shortcut(mods, key) {
+        state.cycle_repeat();
+    }
+    let (mods, key) = chord(state, "favorite");
+    if ui.shortcut(mods, key) {
+        if let Some(song) = state.now_playing() {
+            let id = song.id;
+            state.toggle_favorite(id);
+        }
+    }
+    let (mods, key) = chord(state, "lyrics");
+    if ui.shortcut(mods, key) {
         state.navigate(Page::Lyrics);
     }
-    if ui.shortcut(Mods::ALT, Key::Left) {
+    let (mods, key) = chord(state, "queue");
+    if ui.shortcut(mods, key) {
+        state.navigate(Page::Queue);
+    }
+    let (mods, key) = chord(state, "search");
+    if ui.shortcut(mods, key) {
+        state.navigate(Page::Search);
+    }
+    let (mods, key) = chord(state, "back");
+    if ui.shortcut(mods, key) {
         state.go_back();
     }
-    if ui.shortcut(Mods::ALT, Key::Right) {
+    let (mods, key) = chord(state, "forward");
+    if ui.shortcut(mods, key) {
         state.go_forward();
     }
 }
@@ -689,7 +739,7 @@ fn main() {
     // Screenshot aid: `NARI_SETTINGS_TAB=1` opens a settings tab without a click.
     if let Ok(tab) = std::env::var("NARI_SETTINGS_TAB") {
         if let Ok(index) = tab.parse::<i32>() {
-            state.settings_tab = index.clamp(0, 7);
+            state.settings_tab = index.clamp(0, 8);
         }
     }
     let mut app = App::new(AppDesc::new("Nari").size(1180, 760));

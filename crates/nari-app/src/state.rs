@@ -1495,6 +1495,54 @@ impl State {
         }
     }
 
+    /// The combination bound to a shortcut action. A stored string that cannot
+    /// be read falls back to the shipped default rather than disabling the key.
+    pub fn key_combo(&self, action: &str, default: &str) -> ryuko::KeyCombo {
+        let stored = self
+            .settings
+            .keyboard_shortcuts
+            .get(action)
+            .map(String::as_str)
+            .unwrap_or(default);
+        crate::shortcuts::combo(stored)
+            .or_else(|| crate::shortcuts::combo(default))
+            .unwrap_or_default()
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.muted = !self.muted;
+        let volume = if self.muted { 0.0 } else { self.volume };
+        if let Some(player) = self.player.as_ref() {
+            let _ = player.set_volume(volume);
+        }
+    }
+
+    pub fn toggle_shuffle(&mut self) {
+        if self.queue.is_shuffled() {
+            self.queue.unshuffle();
+        } else {
+            self.queue.shuffle();
+        }
+        self.apply_queue();
+    }
+
+    pub fn cycle_repeat(&mut self) {
+        self.repeat = match self.repeat {
+            nari_core::queue::RepeatMode::Off => nari_core::queue::RepeatMode::All,
+            nari_core::queue::RepeatMode::All => nari_core::queue::RepeatMode::One,
+            nari_core::queue::RepeatMode::One => nari_core::queue::RepeatMode::Off,
+        };
+        self.queue.set_repeat(self.repeat);
+    }
+
+    /// Moves the playhead by `delta` seconds, kept inside the track.
+    pub fn nudge_seek(&mut self, delta: f64) {
+        if self.now_playing().is_none() {
+            return;
+        }
+        let target = (self.position + delta).clamp(0.0, self.duration.max(0.0));
+        self.seek_to(target);
+    }
     pub fn set_volume(&mut self, volume: f64) {
         self.volume = volume.clamp(0.0, 100.0);
         self.settings.volume = self.volume;

@@ -114,6 +114,28 @@ impl EqualizerSettings {
     }
 }
 
+/// Every action the shortcut editor offers: id, label, and the combination a
+/// fresh install binds to it. The list lives beside the defaults so the two
+/// can never drift.
+pub const SHORTCUT_ACTIONS: [(&str, &str, &str); 16] = [
+    ("play_pause", "Play or pause", "Space"),
+    ("previous", "Previous track", "Ctrl+Left"),
+    ("next", "Next track", "Ctrl+Right"),
+    ("back_10s", "Seek back", "Shift+Left"),
+    ("forward_10s", "Seek forward", "Shift+Right"),
+    ("volume_up", "Volume up", "Ctrl+Up"),
+    ("volume_down", "Volume down", "Ctrl+Down"),
+    ("mute", "Mute", "Ctrl+M"),
+    ("shuffle", "Shuffle", "Ctrl+S"),
+    ("repeat", "Repeat", "Ctrl+T"),
+    ("favorite", "Favorite the current track", "Ctrl+H"),
+    ("lyrics", "Lyrics page", "Ctrl+L"),
+    ("queue", "Queue page", "Ctrl+Q"),
+    ("search", "Search", "Ctrl+F"),
+    ("back", "Go back", "Alt+Left"),
+    ("forward", "Go forward", "Alt+Right"),
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -191,24 +213,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let mut keyboard_shortcuts = BTreeMap::new();
-        for (action, key) in [
-            ("play_pause", "Space"),
-            ("mute", "Ctrl+M"),
-            ("next", "Ctrl+Right"),
-            ("previous", "Ctrl+Left"),
-            ("forward_10s", "Shift+Right"),
-            ("back_10s", "Shift+Left"),
-            ("volume_up", "Ctrl+Up"),
-            ("volume_down", "Ctrl+Down"),
-            ("shuffle", "Ctrl+S"),
-            ("repeat", "Ctrl+T"),
-            ("favorite", "Ctrl+H"),
-            ("lyrics", "Ctrl+L"),
-            ("queue", "Ctrl+Q"),
-            ("search", "Ctrl+F"),
-            ("mini_player", "Ctrl+N"),
-            ("theme", "Ctrl+Y"),
-        ] {
+        for (action, _, key) in SHORTCUT_ACTIONS {
             keyboard_shortcuts.insert(action.to_string(), key.to_string());
         }
 
