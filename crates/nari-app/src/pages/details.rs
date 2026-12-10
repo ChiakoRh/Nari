@@ -789,7 +789,11 @@ pub fn playlist(ui: &mut Ui, state: &mut State, id: i64) {
         .and_then(|db| queries::playlist_songs(db, id).ok())
         .unwrap_or_default();
     let ids: Vec<i64> = songs.iter().map(|song| song.id).collect();
-    let texture = songs.first().and_then(|song| state.cover(song));
+    let texture = state
+        .playlist_covers
+        .get(&id)
+        .copied()
+        .or_else(|| songs.first().and_then(|song| state.cover(song)));
 
     frame(ui, |ui| {
         detail_header(
@@ -823,6 +827,10 @@ pub fn playlist(ui: &mut Ui, state: &mut State, id: i64) {
                     state.toast("Playlist renamed");
                 }
             }
+            if ui.button("Cover", ButtonOpts::new().icon(icons::IMAGE)) {
+                state.playlist_cover_for = Some(id);
+                state.playlist_cover_picker = true;
+            }
             if ids.is_empty() {
                 // An export of an empty playlist writes a file with no tracks.
             } else if ui.button("Export M3U8", ButtonOpts::new().icon(icons::DOWNLOAD)) {
@@ -849,6 +857,39 @@ pub fn playlist(ui: &mut Ui, state: &mut State, id: i64) {
             song_rows(ui, state, &ids, Size::Fill);
         }
     });
+    if state.playlist_cover_for == Some(id) {
+        if let Some(chosen) = ui.file_picker(
+            "playlist-cover",
+            &mut state.playlist_cover_picker,
+            ryuko::FilePickerOpts::new()
+                .filter("*.png;*.jpg;*.jpeg;*.webp")
+                .filter_label("Images")
+                .title("Choose a cover image"),
+        ) {
+            state.playlist_cover_for = None;
+            let path = std::path::PathBuf::from(chosen);
+            if let Some(db) = &state.db {
+                // The image is resized into the cover cache, so the playlist
+                // keeps its own copy even if the original moves.
+                match std::fs::read(&path)
+                    .ok()
+                    .and_then(|bytes| nari_core::artwork::save_cover_bytes(&bytes))
+                {
+                    Some((cover, _)) => {
+                        let _ = queries::set_playlist_cover(db, id, Some(&cover));
+                        state.library.playlists = queries::all_playlists(db).unwrap_or_default();
+                        // `reload` refills the lists but not the cover maps, so
+                        // the new image is loaded here.
+                        if let Some((texture, _, _)) = ui.image_load(&cover) {
+                            state.playlist_covers.insert(id, texture);
+                        }
+                        state.toast("Playlist cover set");
+                    }
+                    None => state.toast("That file is not an image Nari can read"),
+                }
+            }
+        }
+    }
     if state.playlist_export_for == Some(id) {
         let name = format!("{}.m3u8", playlist.name);
         if let Some(chosen) = ui.file_picker(

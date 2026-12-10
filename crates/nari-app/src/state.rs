@@ -499,6 +499,9 @@ pub struct State {
     pub playlist_export_for: Option<i64>,
     pub playlist_export_picker: bool,
     pub playlist_import_picker: bool,
+    /// Playlist whose own cover image is waiting for a file dialog.
+    pub playlist_cover_for: Option<i64>,
+    pub playlist_cover_picker: bool,
     /// Where a restored track should jump to, applied once mpv knows the
     /// duration. A seek issued right after `play_index` is dropped because the
     /// file is still loading.
@@ -591,6 +594,8 @@ impl Default for State {
             playlist_export_for: None,
             playlist_export_picker: false,
             playlist_import_picker: false,
+            playlist_cover_for: None,
+            playlist_cover_picker: false,
             folder_to_ignore: None,
             resume_target: None,
             resume_tries: 0,

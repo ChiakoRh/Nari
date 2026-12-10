@@ -211,11 +211,14 @@ pub fn all_folders(db: &Database) -> Result<Vec<Folder>> {
 
 pub fn all_playlists(db: &Database) -> Result<Vec<Playlist>> {
     let mut statement = db.conn.prepare(
+        // A chosen image wins; otherwise the first track with artwork speaks
+        // for the playlist.
         "SELECT p.id, p.name,
          (SELECT count(*) FROM playlists_songs ps WHERE ps.playlist_id = p.id),
-         (SELECT s.cover_path FROM playlists_songs ps JOIN songs s ON s.id = ps.song_id
-          WHERE ps.playlist_id = p.id AND s.cover_path IS NOT NULL
-          ORDER BY ps.position LIMIT 1)
+         COALESCE(p.cover_path,
+                  (SELECT s.cover_path FROM playlists_songs ps JOIN songs s ON s.id = ps.song_id
+                   WHERE ps.playlist_id = p.id AND s.cover_path IS NOT NULL
+                   ORDER BY ps.position LIMIT 1))
          FROM playlists p ORDER BY p.name_ci",
     )?;
     let rows = statement.query_map([], |row| {
@@ -255,6 +258,17 @@ pub fn rename_playlist(db: &Database, id: i64, name: &str) -> Result<()> {
     db.conn.execute(
         "UPDATE playlists SET name = ?1, name_ci = ?2, updated_at = ?3 WHERE id = ?4",
         params![name, name.to_lowercase(), crate::db::now_secs(), id],
+    )?;
+    Ok(())
+}
+
+/// Sets or clears the playlist's own artwork. The caller stores the image in
+/// the cover cache first, so a playlist never points at a user file that may
+/// move.
+pub fn set_playlist_cover(db: &Database, id: i64, path: Option<&str>) -> Result<()> {
+    db.conn.execute(
+        "UPDATE playlists SET cover_path = ?1, updated_at = ?2 WHERE id = ?3",
+        params![path, crate::db::now_secs(), id],
     )?;
     Ok(())
 }
@@ -745,6 +759,27 @@ mod tests {
         assert_eq!(playlists.len(), 1);
         assert_eq!(playlists[0].name, "Mix");
         assert_eq!(playlist_songs(&db, summary.playlist_id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_playlist_cover_wins_over_the_track_artwork() {
+        let db = test_db("cover");
+        insert_song(&db, "C:/music/a.flac", "A");
+        db.conn
+            .execute(
+                "UPDATE songs SET cover_path = 'cache/first.jpg' WHERE id = 1",
+                [],
+            )
+            .unwrap();
+        let playlist = create_playlist(&db, "Mix").unwrap();
+        add_to_playlist(&db, playlist, 1).unwrap();
+
+        let cover = || all_playlists(&db).unwrap()[0].cover_path.clone();
+        assert_eq!(cover().as_deref(), Some("cache/first.jpg"));
+        set_playlist_cover(&db, playlist, Some("cache/own.jpg")).unwrap();
+        assert_eq!(cover().as_deref(), Some("cache/own.jpg"));
+        set_playlist_cover(&db, playlist, None).unwrap();
+        assert_eq!(cover().as_deref(), Some("cache/first.jpg"));
     }
 
     #[test]

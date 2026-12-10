@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS playlists (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     name_ci TEXT NOT NULL,
+    cover_path TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );

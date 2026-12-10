@@ -563,6 +563,11 @@ fn parse_page(name: &str) -> Option<Page> {
                 key.strip_prefix("folder-")
                     .and_then(|id| id.parse().ok())
                     .map(Page::FolderInfo)
+            })
+            .or_else(|| {
+                key.strip_prefix("playlist-")
+                    .and_then(|id| id.parse().ok())
+                    .map(Page::PlaylistInfo)
             }),
     }
 }
