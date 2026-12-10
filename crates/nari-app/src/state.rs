@@ -572,6 +572,10 @@ pub struct State {
     pub lyrics_edit: Option<ryuko::TextBuffer>,
     /// The song the edit was opened for, so a track change drops it.
     pub lyrics_edit_for: Option<i64>,
+    /// The timing bar is open on the lyrics page.
+    pub lyrics_timing: bool,
+    /// A stamp changed the times and they are not on disk yet.
+    pub lyrics_dirty: bool,
     pub tag_form: Option<TagForm>,
     pub add_to_playlist_song: Option<i64>,
     /// Song whose file is waiting for the confirmation dialog.
@@ -722,6 +726,8 @@ impl Default for State {
             lyrics_anchor: None,
             lyrics_edit: None,
             lyrics_edit_for: None,
+            lyrics_timing: false,
+            lyrics_dirty: false,
             tag_form: None,
             add_to_playlist_song: None,
             delete_song: None,
@@ -2114,6 +2120,72 @@ impl State {
         });
     }
 
+    /// Moves the line under the playhead by `delta_ms`. The list is re-sorted
+    /// afterwards, because a stamp can land before the previous line.
+    pub fn nudge_lyric_line(&mut self, delta_ms: i64) {
+        let Some(lyrics) = &mut self.lyrics else {
+            return;
+        };
+        let position_ms = (self.position * 1000.0) as i64;
+        let Some(index) = lyrics
+            .active_index(position_ms)
+            .or(if lyrics.lines.is_empty() {
+                None
+            } else {
+                Some(0)
+            })
+        else {
+            return;
+        };
+        if let Some(line) = lyrics.lines.get_mut(index) {
+            line.time_ms = (line.time_ms + delta_ms).max(0);
+            lyrics.synced = true;
+            lyrics.lines.sort_by_key(|line| line.time_ms);
+            self.lyrics_anchor = None;
+            self.lyrics_dirty = true;
+        }
+    }
+
+    /// Sets the line under the playhead to the current position.
+    pub fn stamp_lyric_line(&mut self) {
+        let Some(lyrics) = &self.lyrics else {
+            return;
+        };
+        let position_ms = (self.position * 1000.0) as i64;
+        match lyrics.active_index(position_ms) {
+            Some(index) => {
+                let delta = position_ms - lyrics.lines[index].time_ms;
+                self.nudge_lyric_line(delta);
+            }
+            // Before the first line nothing is active, so the first line takes
+            // the stamp instead of the edit going nowhere.
+            None if !lyrics.lines.is_empty() => {
+                let delta = position_ms - lyrics.lines[0].time_ms;
+                self.nudge_lyric_line(delta);
+            }
+            None => {}
+        }
+    }
+
+    /// Writes the current times beside the audio and re-reads them.
+    pub fn save_lyric_timing(&mut self) {
+        let Some(song) = self.now_playing().cloned() else {
+            return;
+        };
+        let Some(text) = self.lyrics.as_ref().and_then(nari_core::lyrics::to_lrc) else {
+            self.toast("There is nothing timed to save");
+            return;
+        };
+        match nari_core::lyrics::save_lrc(std::path::Path::new(&song.path), &text) {
+            Ok(()) => {
+                self.lyrics = nari_core::lyrics::local_lyrics(std::path::Path::new(&song.path));
+                self.lyrics_anchor = None;
+                self.lyrics_dirty = false;
+                self.toast("Timing saved");
+            }
+            Err(error) => self.toast(format!("Could not save the timing: {error}")),
+        }
+    }
     /// Opens the lyrics text for editing. The buffer starts from what is on
     /// screen, so a fetched copy can be corrected and saved as a local file.
     pub fn begin_lyrics_edit(&mut self) {

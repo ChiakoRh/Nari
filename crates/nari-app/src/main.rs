@@ -1054,6 +1054,18 @@ fn main() {
         state.poll_update();
         state.poll_jobs(ui);
         demo_queue(&mut state);
+        // Screenshot aid: `NARI_SONG=13` points the player at one library
+        // song, because some pages need a track that actually has lyrics. It
+        // runs before the lyrics refresh and replaces whatever the resume
+        // restored.
+        if let Ok(wanted) = std::env::var("NARI_SONG") {
+            if let Ok(id) = wanted.parse::<i64>() {
+                if let Some(song) = state.library.song(id) {
+                    let path = song.path.clone();
+                    state.now_path = Some(path);
+                }
+            }
+        }
         state.refresh_lyrics();
         // The edit page sets the flag inside its frame; the lookup needs the
         // form back in the state, which happens at the end of that frame.
@@ -1065,6 +1077,10 @@ fn main() {
             && state.metadata_for.is_none()
         {
             state.metadata_search_requested = true;
+        }
+        // Screenshot aid: `NARI_TIMING=1` opens the timing bar.
+        if std::env::var_os("NARI_TIMING").is_some() && !state.lyrics_timing {
+            state.lyrics_timing = true;
         }
         // Screenshot aid: `NARI_COVER=1` takes the first candidate's cover as
         // soon as the lookup comes back.

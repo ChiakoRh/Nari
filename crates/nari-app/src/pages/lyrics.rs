@@ -49,9 +49,41 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             {
                 state.begin_lyrics_edit();
             }
+            if ui.button(
+                "Timing",
+                ButtonOpts::new()
+                    .icon(icons::CLOCK)
+                    .selected(state.lyrics_timing),
+            ) {
+                state.lyrics_timing = !state.lyrics_timing;
+            }
         });
         ui.separator();
 
+        if state.lyrics_timing {
+            ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                ui.secondary("Stamp the highlighted line at the playhead, then save.");
+                ui.spacer();
+                if ui.button("Stamp", ButtonOpts::new().variant(ButtonVariant::Primary)) {
+                    state.stamp_lyric_line();
+                }
+                if ui.button("-0.5s", ButtonOpts::new()) {
+                    state.nudge_lyric_line(-500);
+                }
+                if ui.button("+0.5s", ButtonOpts::new()) {
+                    state.nudge_lyric_line(500);
+                }
+                if ui.button("Save", ButtonOpts::new().icon(icons::CHECK)) {
+                    state.save_lyric_timing();
+                }
+                if ui.button("Done", ButtonOpts::new().variant(ButtonVariant::Ghost)) {
+                    state.lyrics_timing = false;
+                    if state.lyrics_dirty {
+                        state.toast("Times changed; Save writes them");
+                    }
+                }
+            });
+        }
         if let Some(buffer) = &mut state.lyrics_edit {
             ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
                 ui.secondary("One [mm:ss.xx] line before each lyric line.");
