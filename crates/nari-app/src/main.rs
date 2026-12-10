@@ -640,6 +640,9 @@ fn main() {
         state.load(ui);
         state.sync_player();
         state.tick_fade();
+        // Sorting happens while the page draws, so last frame's choice is what
+        // lands here; the write only runs when a value really changed.
+        state.save_view();
         // CUI centres the window as it creates it, so the saved rectangle is
         // applied a frame later, once there is a window to move.
         if !state.placement_restored && state.frame >= 2 {

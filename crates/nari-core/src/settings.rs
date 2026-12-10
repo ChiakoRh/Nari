@@ -183,6 +183,7 @@ pub struct Settings {
     pub columns: BTreeMap<String, Vec<String>>,
     pub hidden_sidebar_sections: Vec<String>,
     pub per_view_sort: BTreeMap<String, String>,
+    pub per_view_filter: BTreeMap<String, String>,
     pub window_bounds: BTreeMap<String, String>,
     pub recent_searches: Vec<String>,
 }
@@ -288,6 +289,7 @@ impl Default for Settings {
             columns: BTreeMap::new(),
             hidden_sidebar_sections: Vec::new(),
             per_view_sort: BTreeMap::new(),
+            per_view_filter: BTreeMap::new(),
             window_bounds: BTreeMap::new(),
             recent_searches: Vec::new(),
         }

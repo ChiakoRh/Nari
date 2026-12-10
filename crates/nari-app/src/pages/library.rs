@@ -98,6 +98,13 @@ pub fn albums(ui: &mut Ui, state: &mut State) {
             "Albums",
             &count_label(state.library.albums.len(), "album", "albums"),
         );
+        // The restored sort may name a field this two-way select does not
+        // offer; fall back to the title instead of showing one order and
+        // applying another.
+        if !matches!(state.sort.field, SortField::Title | SortField::SongCount) {
+            state.sort.field = SortField::Title;
+            state.sort.descending = false;
+        }
         let mut albums = state.library.albums.clone();
         let mut sort_index = if state.sort.field == SortField::SongCount {
             1
@@ -145,6 +152,10 @@ pub fn artists(ui: &mut Ui, state: &mut State) {
             "Artists",
             &count_label(state.library.artists.len(), "artist", "artists"),
         );
+        if !matches!(state.sort.field, SortField::Title | SortField::SongCount) {
+            state.sort.field = SortField::Title;
+            state.sort.descending = false;
+        }
         let mut artists = state.library.artists.clone();
         let mut sort_index = if state.sort.field == SortField::SongCount {
             1
@@ -420,9 +431,34 @@ pub fn playlists(ui: &mut Ui, state: &mut State) {
             if ui.button("New smart playlist", ButtonOpts::new().icon(icons::FILTER)) {
                 state.smart_dialog = true;
             }
+            if ui.button("Import M3U8", ButtonOpts::new().icon(icons::DOWNLOAD)) {
+                state.playlist_import_picker = true;
+            }
         });
 
         smart_dialog(ui, state);
+
+        if let Some(chosen) = ui.file_picker(
+            "import-m3u",
+            &mut state.playlist_import_picker,
+            ryuko::FilePickerOpts::new()
+                .filter("m3u8")
+                .title("Open a playlist"),
+        ) {
+            let path = std::path::PathBuf::from(chosen);
+            if let Some(db) = &state.db {
+                match queries::import_playlist(db, &path) {
+                    Ok(summary) => {
+                        state.library.playlists = queries::all_playlists(db).unwrap_or_default();
+                        state.toast(format!(
+                            "Imported {} tracks, {} not in the library",
+                            summary.added, summary.missing
+                        ));
+                    }
+                    Err(error) => state.toast(format!("Import failed: {error}")),
+                }
+            }
+        }
 
         if !state.library.smart.is_empty() {
             ui.secondary("Smart playlists");

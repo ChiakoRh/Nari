@@ -477,6 +477,67 @@ pub fn export_playlist(db: &Database, playlist_id: i64, path: &std::path::Path) 
     Ok(songs.len())
 }
 
+/// The track count an import added and the entries it could not match. A
+/// playlist written elsewhere points at files the scan may never have seen, so
+/// unmatched entries are counted and skipped rather than inserted half-known.
+pub struct ImportSummary {
+    pub playlist_id: i64,
+    pub added: usize,
+    pub missing: usize,
+}
+
+pub fn import_playlist(db: &Database, path: &std::path::Path) -> Result<ImportSummary> {
+    let text = std::fs::read_to_string(path)?;
+    let text = text.trim_start_matches('\u{feff}');
+    let base = path.parent().unwrap_or(std::path::Path::new("."));
+    let name = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| "Imported playlist".to_string());
+    let playlist_id = create_playlist(db, &name)?;
+    let mut summary = ImportSummary {
+        playlist_id,
+        added: 0,
+        missing: 0,
+    };
+    for line in text.lines() {
+        let entry = line.trim();
+        if entry.is_empty() || entry.starts_with('#') {
+            continue;
+        }
+        let resolved = if std::path::Path::new(entry).is_absolute() {
+            std::path::PathBuf::from(entry)
+        } else {
+            base.join(entry)
+        };
+        let mut candidate = resolved.to_string_lossy().to_string();
+        // The library stores native separators; a foreign playlist usually
+        // writes forward slashes.
+        #[cfg(windows)]
+        {
+            candidate = candidate.replace('/', "\\");
+        }
+        match song_id_at_path(db, &candidate)? {
+            Some(song_id) => {
+                add_to_playlist(db, playlist_id, song_id)?;
+                summary.added += 1;
+            }
+            None => summary.missing += 1,
+        }
+    }
+    Ok(summary)
+}
+
+fn song_id_at_path(db: &Database, path: &str) -> Result<Option<i64>> {
+    let mut statement = db.conn.prepare("SELECT id FROM songs WHERE path = ?1")?;
+    let mut rows = statement.query(params![path])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(row.get(0)?)),
+        None => Ok(None),
+    }
+}
+
 pub fn set_favorite(db: &Database, song_id: i64, value: bool) -> Result<()> {
     db.conn.execute(
         "UPDATE songs SET is_favorite = ?1, is_favorite_updated_at = ?2, updated_at = ?2
@@ -663,6 +724,25 @@ mod tests {
                 params![path, title, title.to_lowercase(), now],
             )
             .unwrap();
+    }
+
+    #[test]
+    fn playlist_import_resolves_relative_entries() {
+        let db = test_db("import");
+        let dir = std::env::temp_dir().join(format!("nari-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let song_path = dir.join("A.flac");
+        insert_song(&db, &song_path.to_string_lossy(), "A");
+        let list = dir.join("Mix.m3u8");
+        std::fs::write(&list, "\u{feff}#EXTM3U\n#EXTINF:1,A\nA.flac\nAbsent.flac\n").unwrap();
+
+        let summary = import_playlist(&db, &list).unwrap();
+        assert_eq!((summary.added, summary.missing), (1, 1));
+        let playlists = all_playlists(&db).unwrap();
+        assert_eq!(playlists.len(), 1);
+        assert_eq!(playlists[0].name, "Mix");
+        assert_eq!(playlist_songs(&db, summary.playlist_id).unwrap().len(), 1);
     }
 
     #[test]

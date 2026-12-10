@@ -130,6 +130,38 @@ impl Page {
             other => other,
         }
     }
+
+    /// Only the views that own a sort or filter control remember one. The
+    /// other pages would store whatever the previous page left in the shared
+    /// sort state.
+    pub fn remembers_view(self) -> bool {
+        matches!(
+            self,
+            Self::Songs | Self::Favorites | Self::Albums | Self::Artists
+        )
+    }
+
+    /// Key for the remembered sort and filter. A detail page shares the key of
+    /// the list it was opened from, so the choice made inside a playlist sticks
+    /// to the playlist view instead of every song list.
+    pub fn view_key(self) -> &'static str {
+        match self {
+            Self::Home | Self::Fullscreen => "home",
+            Self::Search => "search",
+            Self::Songs | Self::SongInfo(_) | Self::SongEdit(_) => "songs",
+            Self::Albums | Self::AlbumInfo(_) => "albums",
+            Self::Artists | Self::ArtistInfo(_) => "artists",
+            Self::Genres | Self::GenreInfo(_) => "genres",
+            Self::Folders | Self::FolderInfo(_) => "folders",
+            Self::Playlists | Self::PlaylistInfo(_) | Self::Smart(_) => "playlists",
+            Self::Stats => "stats",
+            Self::Favorites => "favorites",
+            Self::History => "history",
+            Self::Queue => "queue",
+            Self::Lyrics => "lyrics",
+            Self::Settings => "settings",
+        }
+    }
 }
 
 /// A sort key plus direction, per library page.
@@ -161,6 +193,39 @@ pub enum Filter {
     Blacklisted,
 }
 
+impl SortField {
+    /// Stable spelling for the stored view preferences; never the UI label,
+    /// which may change.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::Artist => "artist",
+            Self::Album => "album",
+            Self::Year => "year",
+            Self::Track => "track",
+            Self::Duration => "duration",
+            Self::DateAdded => "added",
+            Self::SongCount => "songs",
+            Self::MostPlayed => "played",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Some(match key {
+            "title" => Self::Title,
+            "artist" => Self::Artist,
+            "album" => Self::Album,
+            "year" => Self::Year,
+            "track" => Self::Track,
+            "duration" => Self::Duration,
+            "added" => Self::DateAdded,
+            "songs" => Self::SongCount,
+            "played" => Self::MostPlayed,
+            _ => return None,
+        })
+    }
+}
+
 impl Filter {
     pub fn accepts(&self, song: &Song) -> bool {
         match self {
@@ -169,6 +234,25 @@ impl Filter {
             Self::NonFavorites => !song.is_favorite && !song.is_blacklisted,
             Self::Blacklisted => song.is_blacklisted,
         }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Favorites => "favorites",
+            Self::NonFavorites => "nonfavorites",
+            Self::Blacklisted => "blacklisted",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Some(match key {
+            "all" => Self::All,
+            "favorites" => Self::Favorites,
+            "nonfavorites" => Self::NonFavorites,
+            "blacklisted" => Self::Blacklisted,
+            _ => return None,
+        })
     }
 }
 
@@ -414,6 +498,7 @@ pub struct State {
     /// Playlist whose M3U8 export is waiting for a save dialog.
     pub playlist_export_for: Option<i64>,
     pub playlist_export_picker: bool,
+    pub playlist_import_picker: bool,
     /// Where a restored track should jump to, applied once mpv knows the
     /// duration. A seek issued right after `play_index` is dropped because the
     /// file is still loading.
@@ -503,6 +588,7 @@ impl Default for State {
             autostart_applied: false,
             playlist_export_for: None,
             playlist_export_picker: false,
+            playlist_import_picker: false,
             resume_target: None,
             resume_tries: 0,
             lyrics_anchor: None,
@@ -523,25 +609,78 @@ impl State {
         if self.page == page {
             return;
         }
+        self.save_view();
         self.back.push(self.page);
         self.forward.clear();
         self.page = page;
         // Each page keeps its own scroll offset in Nora; here a fresh grid
         // avoids showing a detail list scrolled to the middle.
         self.detail_grid = GridState::new(0);
+        self.restore_view();
     }
 
     pub fn go_back(&mut self) {
         if let Some(previous) = self.back.pop() {
+            self.save_view();
             self.forward.push(self.page);
             self.page = previous;
+            self.restore_view();
         }
     }
 
     pub fn go_forward(&mut self) {
         if let Some(next) = self.forward.pop() {
+            self.save_view();
             self.back.push(self.page);
             self.page = next;
+            self.restore_view();
+        }
+    }
+
+    /// Stores the sort and filter of the page being left, so the next visit to
+    /// that view starts where the user left it.
+    pub fn save_view(&mut self) {
+        if !self.page.remembers_view() {
+            return;
+        }
+        let key = self.page.view_key();
+        let sort = format!(
+            "{}:{}",
+            self.sort.field.key(),
+            if self.sort.descending { "desc" } else { "asc" }
+        );
+        let filter = self.filter.key().to_string();
+        let sort_changed = self.settings.per_view_sort.get(key) != Some(&sort);
+        let filter_changed = self.settings.per_view_filter.get(key) != Some(&filter);
+        if sort_changed {
+            self.settings.per_view_sort.insert(key.to_string(), sort);
+        }
+        if filter_changed {
+            self.settings
+                .per_view_filter
+                .insert(key.to_string(), filter);
+        }
+        if sort_changed || filter_changed {
+            self.save_settings();
+        }
+    }
+
+    pub fn restore_view(&mut self) {
+        if !self.page.remembers_view() {
+            return;
+        }
+        let key = self.page.view_key();
+        if let Some(raw) = self.settings.per_view_sort.get(key).cloned() {
+            let (field, direction) = raw.split_once(':').unwrap_or((raw.as_str(), "asc"));
+            if let Some(field) = SortField::from_key(field) {
+                self.sort.field = field;
+                self.sort.descending = direction == "desc";
+            }
+        }
+        if let Some(raw) = self.settings.per_view_filter.get(key) {
+            if let Some(filter) = Filter::from_key(raw) {
+                self.filter = filter;
+            }
         }
     }
 
@@ -604,6 +743,7 @@ impl State {
                     &self.settings.discord_client_id.clone().unwrap_or_default(),
                 );
                 self.db = Some(db);
+                self.restore_view();
             }
 
             if !self.autostart_applied {
