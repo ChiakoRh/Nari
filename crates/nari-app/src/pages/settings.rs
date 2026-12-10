@@ -282,6 +282,68 @@ fn interface(ui: &mut Ui, state: &mut State) {
         }
         divider(ui);
 
+        if switch_option(
+            ui,
+            5,
+            "Tray single click",
+            "One click on the notification-area icon shows or hides the window.",
+            &mut state.settings.tray_single_click,
+        ) {
+            state.save_settings();
+        }
+        divider(ui);
+
+        if switch_option(
+            ui,
+            6,
+            "Start with Windows",
+            "Adds Nari to the per-user Run key.",
+            &mut state.settings.auto_launch,
+        ) {
+            state.save_settings();
+            if let Err(error) = nari_core::autostart::set(state.settings.auto_launch) {
+                state.toast(format!("Autostart: {error}"));
+            }
+        }
+        divider(ui);
+
+        if switch_option(
+            ui,
+            7,
+            "Keep the screen awake",
+            "Blocks the display from sleeping while music plays.",
+            &mut state.settings.prevent_screen_sleep,
+        ) {
+            state.save_settings();
+        }
+        divider(ui);
+
+        let pages = [
+            "Home",
+            "Search",
+            "Songs",
+            "Playlists",
+            "Folders",
+            "Artists",
+            "Albums",
+            "Genres",
+        ];
+        let mut page = pages
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(&state.settings.default_page))
+            .unwrap_or(0) as i32;
+        if select_option(
+            ui,
+            "default-page",
+            "Default page",
+            "Where Nari opens.",
+            &pages,
+            &mut page,
+        ) {
+            state.settings.default_page = pages[page as usize].to_string();
+            state.save_settings();
+        }
+
         let mut scale = state.settings.font_scale;
         if slider_option(
             ui,

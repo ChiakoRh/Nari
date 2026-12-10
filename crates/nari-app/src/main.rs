@@ -9,6 +9,7 @@
 mod discord;
 mod hotkeys;
 mod pages;
+mod power;
 mod scrobble;
 mod state;
 mod theme;
@@ -19,8 +20,8 @@ use std::path::Path;
 
 use nari_core::{scan, Database, DEFAULT_MUSIC_EXTENSIONS};
 use ryuko::{
-    icons, App, AppDesc, BoxOpts, ButtonOpts, ButtonVariant, Color, Key, Mods, NavOpts, Size,
-    SliderOpts, TitleBarOpts, Token, Ui,
+    icons, App, AppDesc, BoxOpts, ButtonOpts, ButtonVariant, Color, Key, MenuItemOpts, Mods,
+    NavOpts, PopoverOpts, Size, SliderOpts, TitleBarOpts, Token, Ui,
 };
 
 use crate::state::{Page, State};
@@ -306,6 +307,24 @@ fn player_bar(ui: &mut Ui, state: &mut State) {
                             ui.muted(&format!("{}%", state.volume.round()));
                         },
                     );
+                    if ui.icon_button(icons::MOON, ButtonOpts::new().tooltip("Sleep timer")) {
+                        ui.popover_toggle("sleep-timer");
+                    }
+                    let mut sleep_choice: Option<Option<u32>> = None;
+                    ui.popover("sleep-timer", PopoverOpts::new().width(170.0), |ui| {
+                        if ui.menu_item("Off", MenuItemOpts::new()) {
+                            sleep_choice = Some(None);
+                        }
+                        for minutes in [15, 30, 45, 60, 90] {
+                            if ui.menu_item(&format!("{minutes} minutes"), MenuItemOpts::new()) {
+                                sleep_choice = Some(Some(minutes));
+                            }
+                        }
+                    });
+                    if let Some(minutes) = sleep_choice {
+                        ui.popover_close("sleep-timer");
+                        state.set_sleep_timer(minutes);
+                    }
                     if ui.icon_button(icons::LIST, ButtonOpts::new().tooltip("Queue")) {
                         state.navigate(Page::Queue);
                     }
@@ -586,6 +605,8 @@ fn main() {
             }
         }
         crate::tray::set_close_to_tray(state.settings.close_to_tray);
+        crate::tray::set_tray_single_click(state.settings.tray_single_click);
+        crate::power::keep_awake(state.playing && state.settings.prevent_screen_sleep);
         while let Ok(command) = state.tray.try_recv() {
             match command {
                 crate::tray::TrayCommand::PlayPause => state.play_pause(),

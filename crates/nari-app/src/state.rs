@@ -363,6 +363,13 @@ pub struct State {
     /// back once the player exists.
     resume_saved_frame: u64,
     resume_restored: bool,
+    /// The default page from the settings applies once, after the first load.
+    start_page_done: bool,
+    /// The autostart registry value is written once per launch, not per frame.
+    autostart_applied: bool,
+    /// Playlist whose M3U8 export is waiting for a save dialog.
+    pub playlist_export_for: Option<i64>,
+    pub playlist_export_picker: bool,
     /// Where a restored track should jump to, applied once mpv knows the
     /// duration. A seek issued right after `play_index` is dropped because the
     /// file is still loading.
@@ -437,6 +444,10 @@ impl Default for State {
             artists_fetched: false,
             resume_saved_frame: 0,
             resume_restored: false,
+            start_page_done: false,
+            autostart_applied: false,
+            playlist_export_for: None,
+            playlist_export_picker: false,
             resume_target: None,
             resume_tries: 0,
             lyrics_anchor: None,
@@ -485,6 +496,16 @@ impl State {
         }
     }
 
+    /// The sidebar page named by `default_page`. Only the top-level entries are
+    /// valid targets; anything else keeps Home.
+    fn start_page(name: &str) -> Option<Page> {
+        Page::NAV
+            .iter()
+            .map(|(page, label, _)| (*page, *label))
+            .find(|(_, label)| label.eq_ignore_ascii_case(name.trim()))
+            .map(|(page, _)| page)
+    }
+
     pub fn now_playing(&self) -> Option<&Song> {
         self.now_path
             .as_deref()
@@ -525,6 +546,25 @@ impl State {
                 );
                 self.db = Some(db);
             }
+
+            if !self.autostart_applied {
+                self.autostart_applied = true;
+                if let Err(error) = nari_core::autostart::set(self.settings.auto_launch) {
+                    log::warn!("autostart: {error}");
+                }
+            }
+
+            // A single instance per session, and never over a page that the
+            // screenshot aid asked for.
+            if !self.start_page_done {
+                self.start_page_done = true;
+                if std::env::var_os("NARI_PAGE").is_none() {
+                    if let Some(page) = Self::start_page(&self.settings.default_page) {
+                        self.page = page;
+                    }
+                }
+            }
+
             self.song_grid = GridState::new(self.library.songs.len());
 
             for song in &self.library.songs {
@@ -829,6 +869,32 @@ impl State {
         if !paths.is_empty() && player.load_queue(&paths).is_ok() {
             let _ = player.play_index(self.queue.position());
         }
+    }
+
+    /// Minutes until playback pauses, or `None` to cancel. The deadline lives in
+    /// the player so it still fires while the interface is idle.
+    pub fn set_sleep_timer(&mut self, minutes: Option<u32>) {
+        let Some(player) = self.player.as_mut() else {
+            return;
+        };
+        match minutes {
+            Some(minutes) => {
+                player.set_sleep_timer(std::time::Duration::from_secs(u64::from(minutes) * 60));
+                self.toast(format!("Sleep timer: {minutes} minutes"));
+            }
+            None => {
+                player.clear_sleep_timer();
+                self.toast("Sleep timer off");
+            }
+        }
+    }
+
+    /// Tracks sharing artists or genres with this one, for the song page.
+    pub fn similar_songs(&self, song_id: i64, limit: i64) -> Vec<Song> {
+        self.db
+            .as_ref()
+            .and_then(|db| nari_core::stats::similar_songs(db, song_id, limit).ok())
+            .unwrap_or_default()
     }
 
     pub fn toggle_favorite(&mut self, song_id: i64) {

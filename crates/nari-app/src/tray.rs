@@ -53,6 +53,7 @@ const LR_LOADFROMFILE: u32 = 0x10;
 static MAIN_WINDOW: AtomicIsize = AtomicIsize::new(0);
 static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+static TRAY_SINGLE_CLICK: AtomicBool = AtomicBool::new(false);
 /// Set by the tray's Quit and never cleared: the settings sync rewrites
 /// `CLOSE_TO_TRAY` on every frame, so it cannot carry a one-shot request.
 static QUITTING: AtomicBool = AtomicBool::new(false);
@@ -143,6 +144,7 @@ extern "system" {
     fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
     fn FindWindowW(class: *const u16, name: *const u16) -> Hwnd;
     fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
+    fn IsWindowVisible(hwnd: Hwnd) -> i32;
     fn SetForegroundWindow(hwnd: Hwnd) -> i32;
     fn PostMessageW(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> i32;
     fn DestroyWindow(hwnd: Hwnd) -> i32;
@@ -226,6 +228,31 @@ pub fn spawn() -> Receiver<TrayCommand> {
 /// Whether closing the window should hide it instead of quitting.
 pub fn set_close_to_tray(enabled: bool) {
     CLOSE_TO_TRAY.store(enabled, Ordering::Relaxed);
+}
+
+/// Whether a single left click on the icon shows or hides the window.
+pub fn set_tray_single_click(enabled: bool) {
+    TRAY_SINGLE_CLICK.store(enabled, Ordering::Relaxed);
+}
+
+/// Flips the window between shown and hidden, for the single click mode.
+fn toggle_main() {
+    #[cfg(target_os = "windows")]
+    {
+        let main = MAIN_WINDOW.load(Ordering::Relaxed) as Hwnd;
+        if main.is_null() {
+            return;
+        }
+        // SAFETY: the handle is the main window this module subclassed.
+        unsafe {
+            if IsWindowVisible(main) != 0 {
+                ShowWindow(main, SW_HIDE);
+            } else {
+                ShowWindow(main, SW_SHOW);
+                SetForegroundWindow(main);
+            }
+        }
+    }
 }
 
 /// Brings the hidden window back from the tray.
@@ -396,7 +423,12 @@ extern "system" fn tray_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize)
     if msg == WM_APP_TRAY {
         let event = (lparam & 0xFFFF) as u32;
         match event {
-            WM_LBUTTONUP | WM_LBUTTONDBLCLK => show_main(),
+            WM_LBUTTONUP => {
+                if TRAY_SINGLE_CLICK.load(Ordering::Relaxed) {
+                    toggle_main();
+                }
+            }
+            WM_LBUTTONDBLCLK => show_main(),
             WM_RBUTTONUP => {
                 // SAFETY: the menu is ours and freed in this arm.
                 unsafe {

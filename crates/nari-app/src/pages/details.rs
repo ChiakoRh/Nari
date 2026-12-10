@@ -301,6 +301,21 @@ pub fn song(ui: &mut Ui, state: &mut State, id: i64) {
             );
         }
 
+        let similar = state.similar_songs(id, 6);
+        if !similar.is_empty() {
+            ui.separator();
+            ui.heading("Similar tracks", 2);
+            for track in &similar {
+                let label = shorten(
+                    &format!("{} — {}", track.title, track.artists.join(", ")),
+                    70,
+                );
+                if ui.link(&label) {
+                    state.navigate(Page::SongInfo(track.id));
+                }
+            }
+        }
+
         ui.separator();
         ui.heading("Lyrics", 2);
         match nari_core::lyrics::local_lyrics(std::path::Path::new(&song.path)) {
@@ -791,6 +806,12 @@ pub fn playlist(ui: &mut Ui, state: &mut State, id: i64) {
                     state.toast("Playlist renamed");
                 }
             }
+            if ids.is_empty() {
+                // An export of an empty playlist writes a file with no tracks.
+            } else if ui.button("Export M3U8", ButtonOpts::new().icon(icons::DOWNLOAD)) {
+                state.playlist_export_for = Some(id);
+                state.playlist_export_picker = true;
+            }
             if ui.button("Delete playlist", ButtonOpts::new().icon(icons::TRASH_2)) {
                 if let Some(db) = &state.db {
                     let _ = queries::delete_playlist(db, id);
@@ -811,4 +832,28 @@ pub fn playlist(ui: &mut Ui, state: &mut State, id: i64) {
             song_rows(ui, state, &ids, Size::Fill);
         }
     });
+    if state.playlist_export_for == Some(id) {
+        let name = format!("{}.m3u8", playlist.name);
+        if let Some(chosen) = ui.file_picker(
+            "export-playlist",
+            &mut state.playlist_export_picker,
+            ryuko::FilePickerOpts::new()
+                .save(true)
+                .name(&name)
+                .filter("m3u8")
+                .title("Save the playlist"),
+        ) {
+            state.playlist_export_for = None;
+            let path = std::path::PathBuf::from(chosen);
+            state.spawn_job(
+                "Exporting playlist",
+                move || match nari_core::Database::open()
+                    .and_then(|db| nari_core::queries::export_playlist(&db, id, &path))
+                {
+                    Ok(written) => format!("Wrote {written} tracks to {}", path.display()),
+                    Err(error) => format!("Export failed: {error}"),
+                },
+            );
+        }
+    }
 }
