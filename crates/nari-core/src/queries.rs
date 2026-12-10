@@ -194,7 +194,8 @@ pub fn genre_songs(db: &Database, genre_id: i64) -> Result<Vec<Song>> {
 
 pub fn all_folders(db: &Database) -> Result<Vec<Folder>> {
     let mut statement = db.conn.prepare(
-        "SELECT f.id, f.path, (SELECT count(*) FROM songs s WHERE s.folder_id = f.id)
+        "SELECT f.id, f.path, (SELECT count(*) FROM songs s WHERE s.folder_id = f.id),
+         f.is_blacklisted
          FROM music_folders f ORDER BY f.path COLLATE NOCASE",
     )?;
     let rows = statement.query_map([], |row| {
@@ -202,6 +203,7 @@ pub fn all_folders(db: &Database) -> Result<Vec<Folder>> {
             id: row.get(0)?,
             path: row.get(1)?,
             song_count: row.get(2)?,
+            is_blacklisted: row.get::<_, i64>(3)? != 0,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -743,6 +745,28 @@ mod tests {
         assert_eq!(playlists.len(), 1);
         assert_eq!(playlists[0].name, "Mix");
         assert_eq!(playlist_songs(&db, summary.playlist_id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn ignoring_a_folder_drops_its_songs() {
+        let db = test_db("ignore");
+        let folder = add_folder(&db, "C:/music/ignored").unwrap();
+        insert_song(&db, "C:/music/ignored/a.flac", "A");
+        insert_song(&db, "C:/music/kept/b.flac", "B");
+        db.conn
+            .execute(
+                "UPDATE songs SET folder_id = ?1 WHERE path LIKE 'C:/music/ignored/%'",
+                params![folder],
+            )
+            .unwrap();
+
+        let removed = crate::library::set_folder_blacklisted(&db, folder, true).unwrap();
+        assert_eq!(removed, 1);
+        assert_eq!(all_songs(&db).unwrap().len(), 1);
+        let folders = all_folders(&db).unwrap();
+        assert_eq!(folders.len(), 1);
+        assert!(folders[0].is_blacklisted);
+        assert_eq!(folders[0].song_count, 0);
     }
 
     #[test]

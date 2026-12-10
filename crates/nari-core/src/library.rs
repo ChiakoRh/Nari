@@ -159,13 +159,29 @@ pub fn set_song_blacklisted(db: &Database, song_id: i64, value: bool) -> Result<
     Ok(())
 }
 
-pub fn set_folder_blacklisted(db: &Database, folder_id: i64, value: bool) -> Result<()> {
-    db.conn.execute(
+/// Marks a folder as ignored. Ignoring also takes its songs out of the
+/// library, so they disappear from every list; the files stay on disk and
+/// including the folder again rescans it. Returns how many songs left.
+pub fn set_folder_blacklisted(db: &Database, folder_id: i64, value: bool) -> Result<usize> {
+    let now = crate::db::now_secs();
+    let transaction = db.conn.unchecked_transaction()?;
+    transaction.execute(
         "UPDATE music_folders SET is_blacklisted = ?1, is_blacklisted_updated_at = ?2,
          updated_at = ?2 WHERE id = ?3",
-        params![i64::from(value), crate::db::now_secs(), folder_id],
+        params![i64::from(value), now, folder_id],
     )?;
-    Ok(())
+    let removed = if value {
+        transaction.execute("DELETE FROM songs WHERE folder_id = ?1", params![folder_id])?
+    } else {
+        0
+    };
+    transaction.commit()?;
+    if removed > 0 {
+        // Deleting rows leaves artists, albums and genres with nothing behind
+        // them; the scan prunes those after a rescan, so do it here too.
+        crate::scan::prune_orphans(db)?;
+    }
+    Ok(removed)
 }
 
 /// Songs that look like the same track: same lowercased title and at least one

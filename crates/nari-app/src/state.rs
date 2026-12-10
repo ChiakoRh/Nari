@@ -511,6 +511,8 @@ pub struct State {
     pub add_to_playlist_song: Option<i64>,
     /// Song whose file is waiting for the confirmation dialog.
     pub delete_song: Option<i64>,
+    /// Folder waiting to be ignored; ignoring drops its songs from the library.
+    pub folder_to_ignore: Option<i64>,
     pub rename_buffer: ryuko::TextBuffer,
     pub rename_for: Option<i64>,
     /// The play/pause volume ramp, when one is running.
@@ -589,6 +591,7 @@ impl Default for State {
             playlist_export_for: None,
             playlist_export_picker: false,
             playlist_import_picker: false,
+            folder_to_ignore: None,
             resume_target: None,
             resume_tries: 0,
             lyrics_anchor: None,
@@ -1469,6 +1472,41 @@ impl State {
                 self.job_rx = None;
             }
         }
+    }
+
+    /// Ignores a folder, or brings it back with a rescan. The job's
+    /// completion reloads every list.
+    pub fn ignore_folder(&mut self, folder_id: i64, value: bool) {
+        let name = if value {
+            "Ignoring folder"
+        } else {
+            "Including folder"
+        };
+        self.spawn_job(name, move || {
+            let result = (|| -> nari_core::Result<String> {
+                let db = Database::open()?;
+                let removed = nari_core::library::set_folder_blacklisted(&db, folder_id, value)?;
+                if value {
+                    return Ok(format!("Folder ignored: {removed} tracks left the library"));
+                }
+                let path = queries::all_folders(&db)?
+                    .into_iter()
+                    .find(|folder| folder.id == folder_id)
+                    .map(|folder| folder.path);
+                match path {
+                    Some(path) => {
+                        let summary = nari_core::scan::scan_folder(
+                            &db,
+                            std::path::Path::new(&path),
+                            nari_core::DEFAULT_MUSIC_EXTENSIONS,
+                        )?;
+                        Ok(format!("Folder included: {} tracks back", summary.added))
+                    }
+                    None => Ok("Folder included".to_string()),
+                }
+            })();
+            result.unwrap_or_else(|error| format!("Folder change failed: {error}"))
+        });
     }
 
     pub fn scan_folder(&mut self, path: String) {

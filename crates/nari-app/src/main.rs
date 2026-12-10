@@ -27,7 +27,7 @@ use ryuko::{
 };
 
 use crate::state::{Page, State};
-use crate::widgets::{clock, cover, shorten};
+use crate::widgets::{clock, count_label, cover, shorten};
 
 fn title_bar(ui: &mut Ui, state: &mut State) {
     ui.title_bar(
@@ -481,6 +481,44 @@ fn overlays(ui: &mut Ui, state: &mut State) {
             state.delete_song = None;
         }
     }
+
+    if let Some(folder_id) = state.folder_to_ignore {
+        let folder = state.library.folder(folder_id).cloned();
+        let mut open = true;
+        let mut confirmed = false;
+        let mut dismissed = false;
+        ui.dialog(
+            "Ignore folder",
+            &mut open,
+            ryuko::DialogOpts::new().description(
+                "Its tracks leave the library and their playlist entries. The files stay on disk; \
+                 Include folder scans them back.",
+            ),
+            |ui| match &folder {
+                Some(folder) => {
+                    ui.secondary(&shorten(&folder.path, 60));
+                    ui.muted(&count_label(folder.song_count as usize, "track", "tracks"));
+                    ui.dialog_footer(|ui| {
+                        if ui.button("Cancel", ButtonOpts::new()) {
+                            dismissed = true;
+                        }
+                        if ui.button("Ignore", ButtonOpts::new().variant(ButtonVariant::Danger)) {
+                            confirmed = true;
+                        }
+                    });
+                }
+                None => {
+                    dismissed = true;
+                }
+            },
+        );
+        if confirmed {
+            state.ignore_folder(folder_id, true);
+            state.folder_to_ignore = None;
+        } else if dismissed || !open {
+            state.folder_to_ignore = None;
+        }
+    }
 }
 
 fn parse_page(name: &str) -> Option<Page> {
@@ -520,6 +558,11 @@ fn parse_page(name: &str) -> Option<Page> {
                 key.strip_prefix("artist-")
                     .and_then(|id| id.parse().ok())
                     .map(Page::ArtistInfo)
+            })
+            .or_else(|| {
+                key.strip_prefix("folder-")
+                    .and_then(|id| id.parse().ok())
+                    .map(Page::FolderInfo)
             }),
     }
 }

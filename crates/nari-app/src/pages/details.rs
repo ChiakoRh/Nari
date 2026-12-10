@@ -668,8 +668,15 @@ pub fn folder(ui: &mut Ui, state: &mut State, id: i64) {
         .collect();
     let ids: Vec<i64> = songs.iter().map(|song| song.id).collect();
 
+    // The display font has no backslash; the full path goes in the muted
+    // line, which uses the body font.
+    let name = std::path::Path::new(&folder.path)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| folder.path.clone());
     frame(ui, |ui| {
-        crate::widgets::page_header(ui, &folder.path, &count_label(ids.len(), "song", "songs"));
+        crate::widgets::page_header(ui, &name, &count_label(ids.len(), "song", "songs"));
+        ui.muted(&folder.path);
         ui.row(BoxOpts::new().gap(8.0), |ui| {
             if ui.button(
                 "Rescan",
@@ -684,7 +691,17 @@ pub fn folder(ui: &mut Ui, state: &mut State, id: i64) {
                     state.play_from(&ids, first);
                 }
             }
+            if folder.is_blacklisted {
+                if ui.button("Include folder", ButtonOpts::new().icon(icons::EYE)) {
+                    state.ignore_folder(folder.id, false);
+                }
+            } else if ui.button("Ignore folder", ButtonOpts::new().icon(icons::EYE_OFF)) {
+                state.folder_to_ignore = Some(folder.id);
+            }
         });
+        if folder.is_blacklisted {
+            ui.muted("Ignored: not scanned, and its tracks are outside the library.");
+        }
         ui.separator();
         if ids.is_empty() {
             empty(

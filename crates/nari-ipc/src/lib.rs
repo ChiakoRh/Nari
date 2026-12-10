@@ -57,6 +57,7 @@ pub struct Folder {
     pub id: i64,
     pub path: String,
     pub song_count: i64,
+    pub is_blacklisted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -445,6 +445,15 @@ fn matroska_duration(path: &Path) -> Option<f64> {
 
 pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<ScanSummary> {
     let folder_id = ensure_folder(db, root)?;
+    // An ignored folder stays out of the library until it is included again.
+    let blacklisted: i64 = db.conn.query_row(
+        "SELECT is_blacklisted FROM music_folders WHERE id = ?1",
+        params![folder_id],
+        |row| row.get(0),
+    )?;
+    if blacklisted != 0 {
+        return Ok(ScanSummary::default());
+    }
     let mut summary = ScanSummary::default();
     let mut seen: Vec<String> = Vec::new();
 
@@ -512,7 +521,7 @@ pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<Sc
 
 /// Artists, albums and genres that lost their last song. Without this a
 /// re-parse leaves the old misspelled names in every picker.
-fn prune_orphans(db: &Database) -> Result<()> {
+pub(crate) fn prune_orphans(db: &Database) -> Result<()> {
     db.conn.execute(
         "DELETE FROM albums_artists WHERE album_id NOT IN (SELECT album_id FROM album_songs)",
         [],

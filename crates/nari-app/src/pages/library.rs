@@ -267,7 +267,12 @@ pub fn folders(ui: &mut Ui, state: &mut State) {
                         .gap(4.0),
                     |ui| {
                         ui.text(&folder.path);
-                        ui.muted(&count_label(folder.song_count as usize, "song", "songs"));
+                        let count = count_label(folder.song_count as usize, "song", "songs");
+                        if folder.is_blacklisted {
+                            ui.muted(&format!("{count} · ignored"));
+                        } else {
+                            ui.muted(&count);
+                        }
                     },
                 );
                 if clicked {
