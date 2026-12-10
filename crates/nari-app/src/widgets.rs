@@ -311,6 +311,9 @@ pub(crate) fn row_menu(ui: &mut Ui, id: &str, song: &Song) -> Option<RowAction> 
         ) {
             action = Some(RowAction::ShowInExplorer);
         }
+        if ui.menu_item("Save artwork", MenuItemOpts::new().icon(icons::IMAGE)) {
+            action = Some(RowAction::SaveArtwork);
+        }
         if ui.menu_item("Reparse song", MenuItemOpts::new().icon(icons::REFRESH_CW)) {
             action = Some(RowAction::Reparse);
         }

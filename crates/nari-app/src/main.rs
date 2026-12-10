@@ -532,6 +532,22 @@ fn overlays(ui: &mut Ui, state: &mut State) {
         }
     }
 
+    if let Some(song_id) = state.artwork_save_for {
+        let name = state.artwork_file_name(song_id);
+        if let Some(chosen) = ui.file_picker(
+            "save-artwork",
+            &mut state.artwork_save_picker,
+            ryuko::FilePickerOpts::new()
+                .save(true)
+                .name(&name)
+                .filter("*.png;*.jpg;*.jpeg;*.webp")
+                .filter_label("Images")
+                .title("Save the artwork"),
+        ) {
+            state.artwork_save_for = None;
+            state.save_artwork(song_id, Path::new(&chosen));
+        }
+    }
     if let Some(folder_id) = state.folder_to_ignore {
         let folder = state.library.folder(folder_id).cloned();
         let mut open = true;

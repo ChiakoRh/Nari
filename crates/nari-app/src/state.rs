@@ -37,12 +37,36 @@ pub enum RowAction {
     AddToPlaylist,
     EditTags,
     ShowInExplorer,
+    /// Copy the cached cover to a file the user picks.
+    SaveArtwork,
     /// Drop the row, keep the file.
     Delete,
     /// Move the file to the Recycle Bin, then drop the row.
     DeleteFile,
 }
 
+/// The name a save dialog starts with: artist and album, with characters a
+/// file name cannot hold replaced, and the cache's own extension so the bytes
+/// keep their format.
+pub fn artwork_file_name_for(song: &nari_core::ipc::Song) -> String {
+    let base = song.album.clone().unwrap_or_else(|| song.title.clone());
+    let artist = song.artists.first().cloned().unwrap_or_default();
+    let mut name = if artist.is_empty() {
+        base
+    } else {
+        format!("{artist} - {base}")
+    };
+    for bad in ['/', '\\', ':', '*', '?', '"', '<', '>', '|'] {
+        name = name.replace(bad, " ");
+    }
+    let extension = song
+        .cover_path
+        .as_deref()
+        .and_then(|path| std::path::Path::new(path).extension())
+        .map(|extension| extension.to_string_lossy().to_string())
+        .unwrap_or_else(|| "jpg".to_string());
+    format!("{name}.{extension}")
+}
 /// The state of the release check shown on the About page.
 #[derive(Debug, Clone, Default)]
 pub enum UpdateStatus {
@@ -529,6 +553,9 @@ pub struct State {
     pub folder_to_ignore: Option<i64>,
     /// A file or link a launch asked this instance to open.
     pub open_request: Option<String>,
+    /// Song whose cover a save dialog is writing out.
+    pub artwork_save_for: Option<i64>,
+    pub artwork_save_picker: bool,
     /// The release check running off the UI thread.
     pub update_rx:
         Option<std::sync::mpsc::Receiver<Result<Option<nari_core::update::Release>, String>>>,
@@ -637,6 +664,8 @@ impl Default for State {
             playlist_cover_picker: false,
             folder_to_ignore: None,
             open_request: None,
+            artwork_save_for: None,
+            artwork_save_picker: false,
             update_rx: None,
             update_status: UpdateStatus::Idle,
             update_checked: false,
@@ -1387,6 +1416,18 @@ impl State {
                         .spawn();
                 }
             }
+            RowAction::SaveArtwork => {
+                if self
+                    .library
+                    .song(song_id)
+                    .and_then(|song| song.cover_path.as_ref())
+                    .is_some()
+                {
+                    self.artwork_save_for = Some(song_id);
+                } else {
+                    self.toast("This track has no artwork to save");
+                }
+            }
             RowAction::DeleteFile => self.delete_song = Some(song_id),
             RowAction::Delete => {
                 if let Some(db) = &self.db {
@@ -1748,6 +1789,40 @@ impl State {
         }
     }
 
+    /// Writes the cached cover of a song to `destination`. A name without an
+    /// extension takes the one the cache holds, so the bytes keep their format.
+    pub fn save_artwork(&mut self, song_id: i64, destination: &std::path::Path) {
+        let Some(cover) = self
+            .library
+            .song(song_id)
+            .and_then(|song| song.cover_path.clone())
+        else {
+            self.toast("This track has no artwork to save");
+            return;
+        };
+        let destination = if destination.extension().is_none() {
+            let extension = std::path::Path::new(&cover)
+                .extension()
+                .map(|extension| extension.to_owned())
+                .unwrap_or_default();
+            destination.with_extension(extension)
+        } else {
+            destination.to_path_buf()
+        };
+        match std::fs::read(&cover).and_then(|bytes| std::fs::write(&destination, bytes)) {
+            Ok(()) => self.toast(format!("Artwork saved to {}", destination.display())),
+            Err(error) => self.toast(format!("Could not save the artwork: {error}")),
+        }
+    }
+
+    /// The file name a save dialog starts with: the album when there is one,
+    /// otherwise the track title, with the cache's own extension.
+    pub fn artwork_file_name(&self, song_id: i64) -> String {
+        match self.library.song(song_id) {
+            Some(song) => artwork_file_name_for(song),
+            None => "artwork".to_string(),
+        }
+    }
     /// Asks GitHub for the newest release without blocking a frame.
     pub fn check_for_update(&mut self, announce: bool) {
         if self.update_rx.is_some() {
@@ -2012,5 +2087,26 @@ mod tests {
             fade(false, Duration::from_secs_f32(Fade::SECS)).level(),
             (0.0, true)
         ));
+    }
+    #[test]
+    fn a_cover_name_drops_characters_a_file_cannot_hold() {
+        let song = nari_core::ipc::Song {
+            id: 1,
+            path: "C:/Music/a.flac".to_string(),
+            title: "Track".to_string(),
+            artists: vec!["A/B".to_string()],
+            album: Some("C:D".to_string()),
+            album_artists: Vec::new(),
+            cover_path: Some("C:/cache/cover.png".to_string()),
+            accent: None,
+            genres: Vec::new(),
+            duration_secs: 1.0,
+            track_number: None,
+            disk_number: None,
+            year: None,
+            is_favorite: false,
+            is_blacklisted: false,
+        };
+        assert_eq!(artwork_file_name_for(&song), "A B - C D.png");
     }
 }
