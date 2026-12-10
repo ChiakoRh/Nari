@@ -326,6 +326,12 @@ pub(crate) fn row_menu(ui: &mut Ui, id: &str, song: &Song) -> Option<RowAction> 
         }
         ui.menu_separator();
         if ui.menu_item(
+            "Delete file",
+            MenuItemOpts::new().icon(icons::TRASH_2).danger(true),
+        ) {
+            action = Some(RowAction::DeleteFile);
+        }
+        if ui.menu_item(
             "Remove from library",
             MenuItemOpts::new().icon(icons::TRASH_2).danger(true),
         ) {

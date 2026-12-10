@@ -9,8 +9,10 @@
 mod discord;
 mod hotkeys;
 mod pages;
+mod placement;
 mod power;
 mod scrobble;
+mod single_instance;
 mod state;
 mod theme;
 mod tray;
@@ -442,6 +444,43 @@ fn overlays(ui: &mut Ui, state: &mut State) {
             state.add_to_playlist_song = None;
         }
     }
+
+    if let Some(song_id) = state.delete_song {
+        let song = state.library.song(song_id).cloned();
+        let mut open = true;
+        let mut confirmed = false;
+        let mut dismissed = false;
+        ui.dialog(
+            "Delete file",
+            &mut open,
+            ryuko::DialogOpts::new()
+                .description("The file goes to the Recycle Bin, so this can be undone there."),
+            |ui| match &song {
+                Some(song) => {
+                    ui.text(&shorten(&song.title, 48));
+                    ui.secondary(&shorten(&song.path, 60));
+                    ui.dialog_footer(|ui| {
+                        if ui.button("Cancel", ButtonOpts::new()) {
+                            dismissed = true;
+                        }
+                        if ui.button("Delete", ButtonOpts::new().variant(ButtonVariant::Danger)) {
+                            confirmed = true;
+                        }
+                    });
+                }
+                None => {
+                    // The row can disappear between the menu and the dialog.
+                    dismissed = true;
+                }
+            },
+        );
+        if confirmed {
+            state.delete_file(song_id);
+            state.delete_song = None;
+        } else if dismissed || !open {
+            state.delete_song = None;
+        }
+    }
 }
 
 fn parse_page(name: &str) -> Option<Page> {
@@ -552,6 +591,13 @@ fn main() {
     log::info!("nari starting");
     raise_process_priority();
 
+    // A second launch would share the database and the settings file with the
+    // first. Focus the window that is already running instead.
+    if std::env::var_os("NARI_MULTI_INSTANCE").is_none() && !single_instance::acquire() {
+        log::info!("another Nari is running, exiting");
+        return;
+    }
+
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 2 && args[1] == "--scan" {
         let db = Database::open().expect("open database");
@@ -592,6 +638,37 @@ fn main() {
         theme::load_fonts(ui, &mut state);
         state.load(ui);
         state.sync_player();
+        state.tick_fade();
+        // CUI centres the window as it creates it, so the saved rectangle is
+        // applied a frame later, once there is a window to move.
+        if !state.placement_restored && state.frame >= 2 {
+            state.placement_restored = true;
+            if let Some(bounds) = state
+                .settings
+                .window_bounds
+                .get("main")
+                .and_then(|text| placement::parse(text))
+            {
+                placement::apply(bounds);
+            }
+        }
+        // A drag ends between frames, so the rectangle is sampled on a clock
+        // rather than on a window event CUI does not forward. Counting frames
+        // instead would stretch the interval to minutes: an idle Nari paints
+        // about ten frames a second.
+        if state.placement_checked.elapsed() >= std::time::Duration::from_secs(2) {
+            state.placement_checked = std::time::Instant::now();
+            if let Some((x, y, width, height)) = placement::current() {
+                let text = format!("{x},{y},{width},{height}");
+                if state.settings.window_bounds.get("main") != Some(&text) {
+                    state
+                        .settings
+                        .window_bounds
+                        .insert("main".to_string(), text);
+                    state.save_settings();
+                }
+            }
+        }
         while let Ok(key) = state.media.try_recv() {
             match key {
                 crate::hotkeys::MediaKey::PlayPause => state.play_pause(),

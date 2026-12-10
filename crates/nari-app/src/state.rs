@@ -34,7 +34,10 @@ pub enum RowAction {
     AddToPlaylist,
     EditTags,
     ShowInExplorer,
+    /// Drop the row, keep the file.
     Delete,
+    /// Move the file to the Recycle Bin, then drop the row.
+    DeleteFile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -288,6 +291,27 @@ impl Library {
     }
 }
 
+/// A running volume ramp around play and pause. The clock is read every frame,
+/// so a dropped frame only makes the fade shorter, never wrong.
+pub struct Fade {
+    started: std::time::Instant,
+    up: bool,
+    base: f64,
+}
+
+impl Fade {
+    /// Seconds from silence to full. Long enough to hear, short enough not to
+    /// delay the transport.
+    const SECS: f32 = 0.2;
+
+    fn level(&self) -> (f64, bool) {
+        let elapsed = self.started.elapsed().as_secs_f32() / Self::SECS;
+        let progress = elapsed.min(1.0);
+        let curve = if self.up { progress } else { 1.0 - progress };
+        (self.base * f64::from(curve), progress >= 1.0)
+    }
+}
+
 pub struct State {
     pub page: Page,
     pub back: Vec<Page>,
@@ -380,8 +404,17 @@ pub struct State {
     pub lyrics_anchor: Option<(i64, usize)>,
     pub tag_form: Option<TagForm>,
     pub add_to_playlist_song: Option<i64>,
+    /// Song whose file is waiting for the confirmation dialog.
+    pub delete_song: Option<i64>,
     pub rename_buffer: ryuko::TextBuffer,
     pub rename_for: Option<i64>,
+    /// The play/pause volume ramp, when one is running.
+    fade: Option<Fade>,
+    /// Window placement is restored once; CUI centres the window before that.
+    pub placement_restored: bool,
+    /// Idle frames are rare, so placement is sampled on a clock rather than
+    /// every N frames.
+    pub placement_checked: std::time::Instant,
 }
 
 impl Default for State {
@@ -453,6 +486,10 @@ impl Default for State {
             lyrics_anchor: None,
             tag_form: None,
             add_to_playlist_song: None,
+            delete_song: None,
+            fade: None,
+            placement_restored: false,
+            placement_checked: std::time::Instant::now(),
             rename_buffer: ryuko::TextBuffer::new(""),
             rename_for: None,
         }
@@ -849,8 +886,84 @@ impl State {
     }
 
     pub fn play_pause(&mut self) {
+        if !self.settings.fade_playback {
+            if let Some(player) = self.player.as_ref() {
+                let _ = player.toggle();
+            }
+            return;
+        }
+        // A second press during a ramp finishes it instead of stacking another.
+        if self.fade.is_some() {
+            self.finish_fade();
+            return;
+        }
+        let base = if self.muted { 0.0 } else { self.volume };
+        let fade = Fade {
+            started: std::time::Instant::now(),
+            up: !self.playing,
+            base,
+        };
+        let starting = fade.up;
+        if starting {
+            if let Some(player) = self.player.as_ref() {
+                let _ = player.resume();
+            }
+        }
+        self.fade = Some(fade);
+    }
+
+    /// Steps the play/pause ramp. Called once per frame, after the status sync.
+    pub fn tick_fade(&mut self) {
+        let Some(fade) = self.fade.as_ref() else {
+            return;
+        };
+        let (level, done) = fade.level();
         if let Some(player) = self.player.as_ref() {
-            let _ = player.toggle();
+            let _ = player.set_volume(level);
+        }
+        if done {
+            self.finish_fade();
+        }
+    }
+
+    /// Ends a ramp where it is: volume back to normal, and a fading-out pause
+    /// applied now rather than in another frame.
+    fn finish_fade(&mut self) {
+        let Some(fade) = self.fade.take() else {
+            return;
+        };
+        if let Some(player) = self.player.as_ref() {
+            let _ = player.set_volume(fade.base);
+            if !fade.up {
+                let _ = player.pause();
+            }
+        }
+    }
+
+    /// Moves the file to the Recycle Bin and drops the row. Playback stops
+    /// first, because Windows refuses to recycle a file mpv still has open.
+    pub fn delete_file(&mut self, song_id: i64) {
+        let Some(path) = self.song_path(song_id) else {
+            return;
+        };
+        if self.now_playing().map(|song| song.id) == Some(song_id) {
+            if let Some(player) = self.player.as_ref() {
+                let _ = player.stop();
+            }
+            self.now_path = None;
+        }
+        match nari_core::trash::move_to_recycle_bin(std::path::Path::new(&path)) {
+            Ok(()) => {
+                if let Some(db) = &self.db {
+                    let _ = queries::delete_song(db, song_id);
+                }
+                self.library.songs.retain(|song| song.id != song_id);
+                self.toast("Moved to the Recycle Bin");
+            }
+            Err(error) => {
+                log::warn!("recycle {path}: {error}");
+                self.toast("Could not move the file to the Recycle Bin");
+            }
         }
     }
 
@@ -996,6 +1109,7 @@ impl State {
                         .spawn();
                 }
             }
+            RowAction::DeleteFile => self.delete_song = Some(song_id),
             RowAction::Delete => {
                 if let Some(db) = &self.db {
                     let _ = queries::delete_song(db, song_id);
@@ -1248,5 +1362,43 @@ impl State {
                 Err(error) => format!("Cover fetch failed: {error}"),
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn fade(up: bool, elapsed: Duration) -> Fade {
+        Fade {
+            started: Instant::now() - elapsed,
+            up,
+            base: 80.0,
+        }
+    }
+
+    /// `Instant` has a coarser clock than a float, so the endpoints are
+    /// compared with a tolerance rather than exactly.
+    fn near(left: (f64, bool), right: (f64, bool)) -> bool {
+        (left.0 - right.0).abs() < 0.01 && left.1 == right.1
+    }
+
+    #[test]
+    fn a_fade_in_starts_at_silence_and_ends_at_the_set_volume() {
+        assert!(near(fade(true, Duration::ZERO).level(), (0.0, false)));
+        assert!(near(
+            fade(true, Duration::from_secs_f32(Fade::SECS)).level(),
+            (80.0, true)
+        ));
+    }
+
+    #[test]
+    fn a_fade_out_starts_at_the_set_volume_and_ends_at_silence() {
+        assert!(near(fade(false, Duration::ZERO).level(), (80.0, false)));
+        assert!(near(
+            fade(false, Duration::from_secs_f32(Fade::SECS)).level(),
+            (0.0, true)
+        ));
     }
 }

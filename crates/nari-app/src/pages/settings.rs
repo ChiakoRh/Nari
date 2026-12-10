@@ -451,6 +451,17 @@ fn playback(ui: &mut Ui, state: &mut State) {
                 let _ = player.set_gapless(state.settings.gapless);
             }
         }
+        divider(ui);
+
+        if switch_option(
+            ui,
+            40,
+            "Play/pause fade",
+            "Ramps the volume down before pausing and back up on resume.",
+            &mut state.settings.fade_playback,
+        ) {
+            state.save_settings();
+        }
     });
 
     section(ui, "Equalizer", icons::SLIDERS_HORIZONTAL, |ui| {

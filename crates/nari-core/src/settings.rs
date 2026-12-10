@@ -143,6 +143,9 @@ pub struct Settings {
     pub playback_rate: f64,
     pub replaygain: String,
     pub gapless: bool,
+    /// Ramps the volume over about a fifth of a second on play and pause
+    /// instead of cutting the signal.
+    pub fade_playback: bool,
     pub repeat: RepeatMode,
     pub shuffle: bool,
     pub default_page: String,
@@ -242,6 +245,7 @@ impl Default for Settings {
             playback_rate: 1.0,
             replaygain: "off".to_string(),
             gapless: true,
+            fade_playback: false,
             repeat: RepeatMode::Off,
             shuffle: false,
             default_page: "Home".to_string(),
