@@ -137,6 +137,15 @@ impl State {
         }
     }
 
+    /// Re-reads the playlist list after a write, so a rename, delete, cover or
+    /// import shows up without reloading the whole library.
+    pub fn refresh_playlists(&mut self) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        self.library.playlists = queries::all_playlists(db).unwrap_or_default();
+    }
+
     /// Reloads every list and any artwork that appeared since the last load.
     pub fn reload(&mut self, ui: &mut ryuko::Ui) {
         let Some(db) = &self.db else {
@@ -346,18 +355,9 @@ impl State {
             RowAction::EditTags => self.navigate(Page::SongEdit(song_id)),
             RowAction::ShowInExplorer => {
                 if let Some(path) = self.song_path(song_id) {
-                    #[cfg(windows)]
-                    let _ = std::process::Command::new("explorer")
-                        .arg(format!("/select,{path}"))
-                        .spawn();
-                    #[cfg(not(windows))]
-                    let _ = std::process::Command::new("xdg-open")
-                        .arg(
-                            std::path::Path::new(&path)
-                                .parent()
-                                .unwrap_or(Path::new(".")),
-                        )
-                        .spawn();
+                    if let Err(error) = nari_core::paths::reveal_file(std::path::Path::new(&path)) {
+                        self.toast(format!("Could not show the file: {error}"));
+                    }
                 }
             }
             RowAction::SaveArtwork => {

@@ -465,10 +465,8 @@ pub fn song_edit(ui: &mut Ui, state: &mut State, id: i64) {
             let edit = form.to_edit();
             let playing = state.now_playing().map(|now| now.id) == Some(id);
             let result = match &state.db {
-                Some(db) if playing => {
-                    let _ = nari_core::tags::queue_write(db, id, &edit);
-                    Ok((false, "Saved; written when the song stops".to_string()))
-                }
+                Some(db) if playing => nari_core::tags::queue_write(db, id, &edit)
+                    .map(|()| (false, "Saved; written when the song stops".to_string())),
                 Some(_) => {
                     nari_core::tags::write_file_tags(std::path::Path::new(&song.path), &edit)
                         .map(|()| (true, "Tags written".to_string()))
@@ -796,12 +794,13 @@ pub fn smart(ui: &mut Ui, state: &mut State, id: i64) {
             ui.muted(&playlist.describe());
             ui.spacer();
             if ui.button("Delete playlist", ButtonOpts::new().icon(icons::TRASH_2)) {
-                if let Some(db) = &state.db {
-                    let _ = nari_core::smart::delete(db, id);
-                    state.library.smart.retain(|playlist| playlist.id != id);
-                    state.toast("Smart playlist deleted");
-                    state.navigate(Page::Playlists);
-                }
+                state.write(
+                    |db| nari_core::smart::delete(db, id),
+                    "delete the smart playlist",
+                );
+                state.library.smart.retain(|playlist| playlist.id != id);
+                state.toast("Smart playlist deleted");
+                state.navigate(Page::Playlists);
             }
         });
         if ids.is_empty() {
@@ -866,10 +865,11 @@ pub fn playlist(ui: &mut Ui, state: &mut State, id: i64) {
             if ui.button("Rename", ButtonOpts::new().variant(ButtonVariant::Primary)) {
                 let name = state.rename_buffer.as_str().trim().to_string();
                 if !name.is_empty() {
-                    if let Some(db) = &state.db {
-                        let _ = queries::rename_playlist(db, id, &name);
-                        state.library.playlists = queries::all_playlists(db).unwrap_or_default();
-                    }
+                    state.write(
+                        |db| queries::rename_playlist(db, id, &name),
+                        "rename the playlist",
+                    );
+                    state.refresh_playlists();
                     state.toast("Playlist renamed");
                 }
             }
@@ -884,12 +884,10 @@ pub fn playlist(ui: &mut Ui, state: &mut State, id: i64) {
                 state.playlist_export_picker = true;
             }
             if ui.button("Delete playlist", ButtonOpts::new().icon(icons::TRASH_2)) {
-                if let Some(db) = &state.db {
-                    let _ = queries::delete_playlist(db, id);
-                    state.library.playlists.retain(|p| p.id != id);
-                    state.toast("Playlist deleted");
-                    state.navigate(Page::Playlists);
-                }
+                state.write(|db| queries::delete_playlist(db, id), "delete the playlist");
+                state.library.playlists.retain(|p| p.id != id);
+                state.toast("Playlist deleted");
+                state.navigate(Page::Playlists);
             }
         });
         if ids.is_empty() {
@@ -914,25 +912,26 @@ pub fn playlist(ui: &mut Ui, state: &mut State, id: i64) {
         ) {
             state.playlist_cover_for = None;
             let path = std::path::PathBuf::from(chosen);
-            if let Some(db) = &state.db {
-                // The image is resized into the cover cache, so the playlist
-                // keeps its own copy even if the original moves.
-                match std::fs::read(&path)
-                    .ok()
-                    .and_then(|bytes| nari_core::artwork::save_cover_bytes(&bytes))
-                {
-                    Some((cover, _)) => {
-                        let _ = queries::set_playlist_cover(db, id, Some(&cover));
-                        state.library.playlists = queries::all_playlists(db).unwrap_or_default();
-                        // `reload` refills the lists but not the cover maps, so
-                        // the new image is loaded here.
-                        if let Some((texture, _, _)) = ui.image_load(&cover) {
-                            state.playlist_covers.insert(id, texture);
-                        }
-                        state.toast("Playlist cover set");
+            // The image is resized into the cover cache, so the playlist keeps
+            // its own copy even if the original moves.
+            match std::fs::read(&path)
+                .ok()
+                .and_then(|bytes| nari_core::artwork::save_cover_bytes(&bytes))
+            {
+                Some((cover, _)) => {
+                    state.write(
+                        |db| queries::set_playlist_cover(db, id, Some(&cover)),
+                        "save the playlist cover",
+                    );
+                    state.refresh_playlists();
+                    // `reload` refills the lists but not the cover maps, so the
+                    // new image is loaded here.
+                    if let Some((texture, _, _)) = ui.image_load(&cover) {
+                        state.playlist_covers.insert(id, texture);
                     }
-                    None => state.toast("That file is not an image Nari can read"),
+                    state.toast("Playlist cover set");
                 }
+                None => state.toast("That file is not an image Nari can read"),
             }
         }
     }

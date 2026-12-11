@@ -11,7 +11,7 @@ use ryuko::{
 };
 
 use crate::pages::frame;
-use crate::state::{Page, SortField, State};
+use crate::state::{Page, SortField, State, TileOrder};
 use crate::widgets::{
     album_tile, arrange, artist_tile, count_label, empty, genre_tile, page_header, playlist_tile,
     smart_tile, song_rows, sort_filter_bar, tile_rows,
@@ -41,16 +41,30 @@ fn toolbar(ui: &mut Ui, state: &mut State, ids: &[i64], fields: &[(SortField, &s
     });
 }
 
+/// The sort both tile grids offer. Drawing the control and ordering the list
+/// are one call, so a page cannot show one order and apply another.
+fn tile_order(ui: &mut Ui, state: &mut State, id: &str, name: &str) -> TileOrder {
+    let mut index = i32::from(state.tile_order == TileOrder::Count);
+    if ui.select(
+        id,
+        &[name, "Most songs"],
+        &mut index,
+        SelectOpts::new().placeholder("Sort"),
+    ) {
+        state.tile_order = if index == 1 {
+            TileOrder::Count
+        } else {
+            TileOrder::Name
+        };
+    }
+    state.tile_order
+}
+
 pub fn songs(ui: &mut Ui, state: &mut State) {
     frame(ui, |ui| {
         // Arrange before the header and toolbar so "Play all" and the count
         // both follow the active filter instead of the whole library.
-        let arranged = arrange(
-            &state.library,
-            state.library.songs.clone(),
-            state.sort,
-            state.filter,
-        );
+        let arranged = arrange(state.library.songs.clone(), state.sort, state.filter);
         let ids: Vec<i64> = arranged.iter().map(|song| song.id).collect();
         let total = state.library.songs.len();
         let subtitle = if ids.len() == total {
@@ -98,37 +112,10 @@ pub fn albums(ui: &mut Ui, state: &mut State) {
             "Albums",
             &count_label(state.library.albums.len(), "album", "albums"),
         );
-        // The restored sort may name a field this two-way select does not
-        // offer; fall back to the title instead of showing one order and
-        // applying another.
-        if !matches!(state.sort.field, SortField::Title | SortField::SongCount) {
-            state.sort.field = SortField::Title;
-            state.sort.descending = false;
-        }
+        let order = tile_order(ui, state, "album-sort", "Title");
         let mut albums = state.library.albums.clone();
-        let mut sort_index = if state.sort.field == SortField::SongCount {
-            1
-        } else {
-            0
-        };
-        if ui.select(
-            "album-sort",
-            &["Title", "Most songs"],
-            &mut sort_index,
-            SelectOpts::new().placeholder("Sort"),
-        ) {
-            state.sort.field = if sort_index == 1 {
-                SortField::SongCount
-            } else {
-                SortField::Title
-            };
-            state.sort.descending = sort_index == 1;
-        }
-        if state.sort.field == SortField::SongCount {
-            albums.sort_by_key(|album| album.song_count);
-            if state.sort.descending {
-                albums.reverse();
-            }
+        if order == TileOrder::Count {
+            albums.sort_by_key(|album| std::cmp::Reverse(album.song_count));
         }
         tile_rows(
             ui,
@@ -152,34 +139,10 @@ pub fn artists(ui: &mut Ui, state: &mut State) {
             "Artists",
             &count_label(state.library.artists.len(), "artist", "artists"),
         );
-        if !matches!(state.sort.field, SortField::Title | SortField::SongCount) {
-            state.sort.field = SortField::Title;
-            state.sort.descending = false;
-        }
+        let order = tile_order(ui, state, "artist-sort", "Name");
         let mut artists = state.library.artists.clone();
-        let mut sort_index = if state.sort.field == SortField::SongCount {
-            1
-        } else {
-            0
-        };
-        if ui.select(
-            "artist-sort",
-            &["Name", "Most songs"],
-            &mut sort_index,
-            SelectOpts::new().placeholder("Sort"),
-        ) {
-            state.sort.field = if sort_index == 1 {
-                SortField::SongCount
-            } else {
-                SortField::Title
-            };
-            state.sort.descending = sort_index == 1;
-        }
-        if state.sort.field == SortField::SongCount {
-            artists.sort_by_key(|artist| artist.song_count);
-            if state.sort.descending {
-                artists.reverse();
-            }
+        if order == TileOrder::Count {
+            artists.sort_by_key(|artist| std::cmp::Reverse(artist.song_count));
         }
         tile_rows(
             ui,
@@ -420,10 +383,11 @@ pub fn playlists(ui: &mut Ui, state: &mut State) {
             if ui.button("Create", ButtonOpts::new().variant(ButtonVariant::Primary)) {
                 let name = state.new_playlist.as_str().trim().to_string();
                 if !name.is_empty() {
-                    if let Some(db) = &state.db {
-                        let _ = queries::create_playlist(db, &name);
-                        state.library.playlists = queries::all_playlists(db).unwrap_or_default();
-                    }
+                    state.write(
+                        |db| queries::create_playlist(db, &name).map(|_| ()),
+                        "create the playlist",
+                    );
+                    state.refresh_playlists();
                     state.new_playlist = ryuko::TextBuffer::new("");
                 }
             }
@@ -544,24 +508,16 @@ pub fn history(ui: &mut Ui, state: &mut State) {
             "History",
             &count_label(state.library.recent.len(), "recent song", "recent songs"),
         );
-        let mut sort_index = if state.sort.field == SortField::MostPlayed {
-            1
-        } else {
-            0
-        };
+        let mut sort_index = i32::from(state.history_most_played);
         if ui.select(
             "history-sort",
             &["Recently played", "Most played"],
             &mut sort_index,
             SelectOpts::new().placeholder("Sort"),
         ) {
-            state.sort.field = if sort_index == 1 {
-                SortField::MostPlayed
-            } else {
-                SortField::DateAdded
-            };
+            state.history_most_played = sort_index == 1;
         }
-        let list = if state.sort.field == SortField::MostPlayed {
+        let list = if state.history_most_played {
             &state.library.most_played
         } else {
             &state.library.recent

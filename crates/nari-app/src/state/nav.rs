@@ -44,11 +44,15 @@ impl State {
             return;
         }
         let key = self.page.view_key();
-        let sort = format!(
-            "{}:{}",
-            self.sort.field.key(),
-            if self.sort.descending { "desc" } else { "asc" }
-        );
+        let sort = if self.page.sorts_tiles() {
+            self.tile_order.key().to_string()
+        } else {
+            format!(
+                "{}:{}",
+                self.sort.field.key(),
+                if self.sort.descending { "desc" } else { "asc" }
+            )
+        };
         let filter = self.filter.key().to_string();
         let sort_changed = self.settings.per_view_sort.get(key) != Some(&sort);
         let filter_changed = self.settings.per_view_filter.get(key) != Some(&filter);
@@ -72,7 +76,9 @@ impl State {
         let key = self.page.view_key();
         if let Some(raw) = self.settings.per_view_sort.get(key).cloned() {
             let (field, direction) = raw.split_once(':').unwrap_or((raw.as_str(), "asc"));
-            if let Some(field) = SortField::from_key(field) {
+            if self.page.sorts_tiles() {
+                self.tile_order = TileOrder::from_key(field).unwrap_or_default();
+            } else if let Some(field) = SortField::from_key(field) {
                 self.sort.field = field;
                 self.sort.descending = direction == "desc";
             }

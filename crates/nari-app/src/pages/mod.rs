@@ -7,6 +7,7 @@ pub mod home;
 pub mod library;
 pub mod lyrics;
 pub mod now_playing;
+pub mod overlays;
 pub mod queue;
 pub mod search;
 pub mod settings;

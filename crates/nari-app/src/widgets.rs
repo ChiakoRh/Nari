@@ -15,7 +15,7 @@ use ryuko::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-use crate::state::{Filter, Library, Page, RowAction, Sort, SortField, State};
+use crate::state::{Filter, Page, RowAction, Sort, SortField, State};
 
 pub const SONG_ROW_HEIGHT: f32 = 68.0;
 
@@ -701,11 +701,12 @@ pub fn playlist_tile(
         }
         ui.menu_separator();
         if ui.menu_item("Delete playlist", MenuItemOpts::new().danger(true)) {
-            if let Some(db) = &state.db {
-                let _ = nari_core::queries::delete_playlist(db, playlist.id);
-                state.library.playlists.retain(|p| p.id != playlist.id);
-                state.toast("Playlist deleted");
-            }
+            state.write(
+                |db| nari_core::queries::delete_playlist(db, playlist.id),
+                "delete the playlist",
+            );
+            state.library.playlists.retain(|p| p.id != playlist.id);
+            state.toast("Playlist deleted");
         }
     });
 
@@ -864,7 +865,7 @@ pub fn tile_rows(
 }
 
 /// Sorts and filters a song list according to the page state.
-pub fn arrange(library: &Library, songs: Vec<Song>, sort: Sort, filter: Filter) -> Vec<Song> {
+pub fn arrange(songs: Vec<Song>, sort: Sort, filter: Filter) -> Vec<Song> {
     let mut songs: Vec<Song> = songs
         .into_iter()
         .filter(|song| filter.accepts(song))
@@ -889,7 +890,6 @@ pub fn arrange(library: &Library, songs: Vec<Song>, sort: Sort, filter: Filter) 
             }
             SortField::Duration => a.duration_secs.total_cmp(&b.duration_secs),
             SortField::DateAdded => a.id.cmp(&b.id),
-            SortField::SongCount | SortField::MostPlayed => a.id.cmp(&b.id),
         };
         if sort.descending {
             order.reverse()
@@ -897,6 +897,5 @@ pub fn arrange(library: &Library, songs: Vec<Song>, sort: Sort, filter: Filter) 
             order
         }
     });
-    let _ = library;
     songs
 }

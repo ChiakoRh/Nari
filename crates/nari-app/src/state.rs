@@ -176,6 +176,11 @@ impl Page {
         )
     }
 
+    /// Album and artist grids keep a `TileOrder`; the song lists keep a `Sort`.
+    pub fn sorts_tiles(self) -> bool {
+        matches!(self, Self::Albums | Self::Artists)
+    }
+
     /// Key for the remembered sort and filter. A detail page shares the key of
     /// the list it was opened from, so the choice made inside a playlist sticks
     /// to the playlist view instead of every song list.
@@ -216,8 +221,34 @@ pub enum SortField {
     Track,
     Duration,
     DateAdded,
-    SongCount,
-    MostPlayed,
+}
+
+/// The two-way order both tile grids offer: by name, or by how many songs the
+/// entry holds. The grids used to spend a `SortField` variant on this and then
+/// repair the shared sort state on every frame; a separate type cannot end up
+/// holding a song sort at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TileOrder {
+    #[default]
+    Name,
+    Count,
+}
+
+impl TileOrder {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Count => "count",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Some(match key {
+            "name" => Self::Name,
+            "count" => Self::Count,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,8 +271,6 @@ impl SortField {
             Self::Track => "track",
             Self::Duration => "duration",
             Self::DateAdded => "added",
-            Self::SongCount => "songs",
-            Self::MostPlayed => "played",
         }
     }
 
@@ -254,8 +283,6 @@ impl SortField {
             "track" => Self::Track,
             "duration" => Self::Duration,
             "added" => Self::DateAdded,
-            "songs" => Self::SongCount,
-            "played" => Self::MostPlayed,
             _ => return None,
         })
     }
@@ -521,6 +548,10 @@ pub struct State {
     pub detail_grid: GridState,
     pub sort: Sort,
     pub filter: Filter,
+    pub tile_order: TileOrder,
+    /// History's own two-way order. It used to live in `SortField::MostPlayed`,
+    /// which made a song sort enum carry a page mode.
+    pub history_most_played: bool,
 
     pub accent: Option<(u8, u8, u8)>,
     /// Accent, mode, variant and style the palette was last built for; see
@@ -688,6 +719,8 @@ impl Default for State {
             detail_grid: GridState::new(0),
             sort: Sort::default(),
             filter: Filter::All,
+            tile_order: TileOrder::Name,
+            history_most_played: false,
             accent: None,
             accent_applied: None,
             toasts: Vec::new(),
@@ -763,7 +796,7 @@ impl State {
     /// Runs a write against the shared connection and reports a failure. The
     /// interface has already drawn the change, so a silent error would leave
     /// the screen claiming something the database never stored.
-    fn write(
+    pub(crate) fn write(
         &mut self,
         run: impl FnOnce(&nari_core::Database) -> nari_core::Result<()>,
         action: &str,

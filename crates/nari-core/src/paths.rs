@@ -45,6 +45,22 @@ pub fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
         .map(|_| ())
 }
 
+/// The same, but with one file selected. Windows and macOS can select the file
+/// itself; the Linux openers cannot, so there the folder is opened instead.
+pub fn reveal_file(path: &std::path::Path) -> std::io::Result<()> {
+    use std::process::Command;
+    if cfg!(target_os = "windows") {
+        return Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn()
+            .map(|_| ());
+    }
+    if cfg!(target_os = "macos") {
+        return Command::new("open").arg("-R").arg(path).spawn().map(|_| ());
+    }
+    open_folder(path.parent().unwrap_or(std::path::Path::new(".")))
+}
+
 pub fn database_path() -> PathBuf {
     data_dir().join("nari.db")
 }
