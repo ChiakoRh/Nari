@@ -13,6 +13,7 @@ pub mod lastfm;
 pub mod library;
 pub mod lyrics;
 pub mod metadata;
+pub mod nora_import;
 pub mod paths;
 pub mod player;
 pub mod queries;

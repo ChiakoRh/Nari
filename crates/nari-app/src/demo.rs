@@ -29,6 +29,9 @@ pub struct Aids {
     photo_file: Option<String>,
     /// A direct image link the demo applies, to check the pasted-link path.
     photo_url: Option<String>,
+    /// A Nora export folder the demo imports once, to check the importer
+    /// without opening the settings dialog by hand.
+    nora_import: Option<String>,
     page: Option<Page>,
     play: bool,
     song: Option<i64>,
@@ -61,6 +64,7 @@ impl Aids {
             photo: std::env::var_os("NARI_PHOTO").is_some(),
             photo_file: std::env::var("NARI_PHOTO_FILE").ok(),
             photo_url: std::env::var("NARI_PHOTO_URL").ok(),
+            nora_import: std::env::var("NARI_NORA_IMPORT").ok(),
             page: std::env::var("NARI_PAGE")
                 .ok()
                 .and_then(|name| parse_page(&name)),
@@ -88,6 +92,8 @@ impl Aids {
         }
     }
 }
+
+static NORA_IMPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn aids() -> &'static Aids {
     static AIDS: OnceLock<Aids> = OnceLock::new();
@@ -158,6 +164,20 @@ pub fn after_lyrics(ui: &mut Ui, state: &mut State) {
     if let Some(url) = aids.photo_url.as_ref().filter(|_| state.frame == 8) {
         if let Page::ArtistInfo(id) = state.page {
             state.apply_photo(id, url);
+        }
+    }
+    if let Some(folder) = aids.nora_import.as_ref().filter(|_| state.frame == 6) {
+        if !NORA_IMPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let folder = folder.clone();
+            state.spawn_job(
+                "Importing the Nora export",
+                move || match nari_core::Database::open().and_then(|db| {
+                    nari_core::nora_import::import(&db, std::path::Path::new(&folder))
+                }) {
+                    Ok(imported) => format!("Nora import: {imported}"),
+                    Err(error) => format!("Nora import failed: {error}"),
+                },
+            );
         }
     }
     if let Some(path) = aids.photo_file.as_ref().filter(|_| state.frame == 8) {

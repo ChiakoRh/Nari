@@ -92,63 +92,53 @@ fn special_card(
     }
 }
 
-/// A compact horizontal row: small cover, title over artist, duration at the end.
-fn quick_row(ui: &mut Ui, state: &mut State, song: &Song, ids: &[i64]) {
+/// A newest song as a cover tile, which is how Nora shows recently added
+/// songs on Home: the artwork is the card and the text sits under it.
+fn quick_tile(ui: &mut Ui, state: &mut State, song: &Song, ids: &[i64]) {
     let texture = state.cover(song);
     let song_id = song.id;
-    let title = shorten(&song.title, 30);
-    let artists = shorten(&song.artists.join(", "), 30);
+    let title = shorten(&song.title, 24);
+    // Measured in pixels, not characters: a long artist name used to wrap
+    // onto a second line and made one tile taller than its neighbours.
+    let artists = crate::widgets::shorten_px(&song.artists.join(", "), 96.0);
     let duration = crate::widgets::clock(song.duration_secs);
-    let artist_id = song.artists.first().and_then(|name| {
-        state
-            .library
-            .artists
-            .iter()
-            .find(|artist| &artist.name == name)
-            .map(|artist| artist.id)
-    });
     let mut play_clicked = false;
-    let mut artist_clicked = None;
     let mut action = None;
     let card_clicked = ui.card(
         CardOpts::new()
             .id(format!("home-quick-{song_id}"))
             .hoverable(true)
-            .width(Size::Grow(1.0))
-            .height(Size::Px(64.0))
-            .pad_xy(10.0, 8.0)
-            .gap(10.0),
+            .width(Size::Px(TILE))
+            .gap(6.0),
         |ui| {
-            ui.row(BoxOpts::new().width(Size::Fill).gap(12.0), |ui| {
-                cover(ui, texture, 48.0, 6.0);
-                ui.column(BoxOpts::new().width(Size::Grow(1.0)).gap(1.0), |ui| {
-                    // The title link is interactive, so CUI anchors the row menu
-                    // to it; the card alone reports a click and nothing else.
-                    play_clicked = ui.link(&title);
-                    action = state
-                        .library
-                        .song(song_id)
-                        .cloned()
-                        .and_then(|song| row_menu(ui, &format!("home-menu-{song_id}"), &song));
-                    match artist_id {
-                        Some(id) => {
-                            if ui.link(&artists) {
-                                artist_clicked = Some(id);
-                            }
-                        }
-                        None => ui.muted(&artists),
-                    }
-                });
-                ui.muted(&duration);
+            cover(ui, texture, TILE - 20.0, 10.0);
+            ui.row(BoxOpts::new().width(Size::Fill).gap(6.0), |ui| {
+                if ui.link(&title) {
+                    play_clicked = true;
+                }
+                ui.spacer();
+                play_clicked |= ui.button(
+                    "",
+                    ButtonOpts::new()
+                        .icon(icons::PLAY)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ryuko::ControlSize::Sm),
+                );
+            });
+            action = state
+                .library
+                .song(song_id)
+                .cloned()
+                .and_then(|song| row_menu(ui, &format!("home-menu-{song_id}"), &song));
+            ui.row(BoxOpts::new().width(Size::Fill).gap(6.0), |ui| {
+                ui.muted(&artists);
+                ui.spacer();
+                ui.secondary(&duration);
             });
         },
     );
     if let Some(action) = action {
         state.apply_row_action(ui, action, song_id, ids);
-    }
-    if let Some(id) = artist_clicked {
-        state.navigate(Page::ArtistInfo(id));
-        return;
     }
     if card_clicked || play_clicked {
         state.play_from(ids, song_id);
@@ -346,15 +336,15 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                 });
 
                 if !picks.is_empty() {
-                    ui.heading("Quick picks", 2);
+                    ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                        ui.heading("Quick picks", 2);
+                        ui.spacer();
+                        if ui.button("See all", ButtonOpts::new().variant(ButtonVariant::Ghost)) {
+                            state.navigate(Page::Songs);
+                        }
+                    });
                     let ids: Vec<i64> = picks.iter().map(|song| song.id).collect();
-                    for chunk in picks.chunks(2) {
-                        ui.row(BoxOpts::new().width(Size::Fill).gap(12.0), |ui| {
-                            for song in chunk {
-                                quick_row(ui, state, song, &ids);
-                            }
-                        });
-                    }
+                    rail(ui, &picks, |ui, song| quick_tile(ui, state, song, &ids));
                 }
 
                 if !albums.is_empty() {

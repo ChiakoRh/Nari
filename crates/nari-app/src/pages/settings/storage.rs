@@ -33,6 +33,24 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         );
     });
 
+    section(ui, "From Nora", icons::DOWNLOAD, |ui| {
+        option(
+            ui,
+            "Import Nora export",
+            "Copies the playlists, the play history and the liked artists from a Nora export folder. Songs are matched by file path, so anything missing here is skipped.",
+            |ui| {
+                // CUI sizes a button from its label, so the control needs its
+                // own box; otherwise a long description squeezes it and the
+                // label truncates.
+                ui.boxed(BoxOpts::new().width(Size::Px(170.0)), |ui| {
+                    if ui.button("Choose folder…", ButtonOpts::new().icon(icons::FOLDER_OPEN)) {
+                        state.nora_picker = true;
+                    }
+                });
+            },
+        );
+    });
+
     section(ui, "Restore", icons::ARCHIVE, |ui| {
         option(
             ui,
@@ -56,6 +74,25 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                 Err(error) => format!("Export failed: {error}"),
             }
         });
+    }
+
+    if let Some(chosen) = ui.file_picker(
+        "nora-import",
+        &mut state.nora_picker,
+        FilePickerOpts::new()
+            .folders(true)
+            .title("Choose the Nora export folder"),
+    ) {
+        let folder = std::path::PathBuf::from(chosen);
+        state.spawn_job(
+            "Importing the Nora export",
+            move || match nari_core::Database::open()
+                .and_then(|db| nari_core::nora_import::import(&db, &folder))
+            {
+                Ok(imported) => format!("Nora import: {imported}"),
+                Err(error) => format!("Nora import failed: {error}"),
+            },
+        );
     }
 
     if let Some(chosen) = ui.file_picker(
