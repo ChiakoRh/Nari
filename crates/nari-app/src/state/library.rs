@@ -199,9 +199,10 @@ impl State {
             return;
         };
         let value = !song.is_favorite;
-        if let Some(db) = &self.db {
-            let _ = queries::set_favorite(db, song_id, value);
-        }
+        self.write(
+            |db| queries::set_favorite(db, song_id, value),
+            "save the favorite",
+        );
         if let Some(entry) = self.library.songs.iter_mut().find(|s| s.id == song_id) {
             entry.is_favorite = value;
         }
@@ -231,9 +232,10 @@ impl State {
             if song.is_favorite == value {
                 continue;
             }
-            if let Some(db) = &self.db {
-                let _ = queries::set_favorite(db, *id, value);
-            }
+            self.write(
+                |db| queries::set_favorite(db, *id, value),
+                "save the favorite",
+            );
             if let Some(entry) = self.library.songs.iter_mut().find(|song| song.id == *id) {
                 entry.is_favorite = value;
             }
@@ -253,9 +255,10 @@ impl State {
             if song.is_blacklisted == value {
                 continue;
             }
-            if let Some(db) = &self.db {
-                let _ = nari_core::library::set_song_blacklisted(db, *id, value);
-            }
+            self.write(
+                |db| nari_core::library::set_song_blacklisted(db, *id, value),
+                "save the blacklist flag",
+            );
             if let Some(entry) = self.library.songs.iter_mut().find(|song| song.id == *id) {
                 entry.is_blacklisted = value;
             }
@@ -302,16 +305,23 @@ impl State {
                 }
             }
             RowAction::Reparse => {
-                if let (Some(db), Some(path)) = (&self.db, self.song_path(song_id)) {
-                    let _ = nari_core::scan::rescan_file(db, std::path::Path::new(&path));
+                if let Some(path) = self.song_path(song_id) {
+                    self.write(
+                        |db| {
+                            nari_core::scan::rescan_file(db, std::path::Path::new(&path))
+                                .map(|_| ())
+                        },
+                        "re-read the file",
+                    );
                 }
                 self.reload(ui);
                 self.toast("Song re-read");
             }
             RowAction::Blacklist(value) => {
-                if let Some(db) = &self.db {
-                    let _ = nari_core::library::set_song_blacklisted(db, song_id, value);
-                }
+                self.write(
+                    |db| nari_core::library::set_song_blacklisted(db, song_id, value),
+                    "save the blacklist flag",
+                );
                 if let Some(entry) = self.library.songs.iter_mut().find(|s| s.id == song_id) {
                     entry.is_blacklisted = value;
                 }
@@ -364,9 +374,7 @@ impl State {
             }
             RowAction::DeleteFile => self.delete_song = Some(song_id),
             RowAction::Delete => {
-                if let Some(db) = &self.db {
-                    let _ = queries::delete_song(db, song_id);
-                }
+                self.write(|db| queries::delete_song(db, song_id), "remove the song");
                 self.library.songs.retain(|song| song.id != song_id);
                 if self.now_playing().map(|song| song.id) == Some(song_id) {
                     if let Some(player) = self.player.as_ref() {

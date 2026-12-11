@@ -94,14 +94,12 @@ impl State {
             let _ = player.play_index(start);
         }
 
-        if let Some(song) = self.library.song(song_id) {
+        if let Some(song) = self.library.song(song_id).cloned() {
             self.lyrics_for = None;
             self.lyrics = None;
             self.lyrics_alt = None;
             self.lyrics_alt_label = None;
-            if let Some(db) = &self.db {
-                let _ = queries::record_play(db, song.id);
-            }
+            self.write(|db| queries::record_play(db, song.id), "record the play");
             self.accent = song
                 .accent
                 .as_deref()
@@ -208,9 +206,7 @@ impl State {
         if let Some(player) = self.player.as_ref() {
             let _ = player.set_volume(self.volume);
         }
-        if let Some(db) = &self.db {
-            let _ = self.settings.save(db);
-        }
+        self.save_settings();
     }
 
     pub fn toggle_mute(&mut self) {
@@ -354,9 +350,7 @@ impl State {
         }
         match nari_core::trash::move_to_recycle_bin(std::path::Path::new(&path)) {
             Ok(()) => {
-                if let Some(db) = &self.db {
-                    let _ = queries::delete_song(db, song_id);
-                }
+                self.write(|db| queries::delete_song(db, song_id), "remove the song");
                 self.library.songs.retain(|song| song.id != song_id);
                 self.toast("Moved to the Recycle Bin");
             }

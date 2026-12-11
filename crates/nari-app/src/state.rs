@@ -760,6 +760,23 @@ mod prefs;
 mod update;
 
 impl State {
+    /// Runs a write against the shared connection and reports a failure. The
+    /// interface has already drawn the change, so a silent error would leave
+    /// the screen claiming something the database never stored.
+    fn write(
+        &mut self,
+        run: impl FnOnce(&nari_core::Database) -> nari_core::Result<()>,
+        action: &str,
+    ) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let result = run(db);
+        if let Err(error) = result {
+            self.toast(format!("Could not {action}: {error}"));
+        }
+    }
+
     pub fn toast(&mut self, text: impl Into<String>) {
         let text = text.into();
         // A message that ends in an ellipsis is a progress line, not news; the
