@@ -579,7 +579,7 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
             });
             ui.grid_cell(|ui| {
                 ui.row(BoxOpts::new().width(Size::Fill).gap(10.0), |ui| {
-                    cover(ui, cover_tex, 36.0, 6.0);
+                    cover(ui, cover_tex, 44.0, 8.0);
                     ui.row(BoxOpts::new().width(Size::Grow(1.0)), |ui| {
                         // A link is an interactive component, so it both plays on
                         // a click and gives the row a widget a right click can
