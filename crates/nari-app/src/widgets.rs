@@ -491,10 +491,14 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
     // objects floating on the page.
     let columns = [
         GridColumn::new("#").width(44.0).fixed(true),
-        GridColumn::new("Title").width(320.0).fixed(true),
-        GridColumn::new("Artist").width(170.0).priority(2),
-        GridColumn::new("Album").width(160.0).priority(3),
-        GridColumn::new("Time").width(70.0).align(TextAlign::End),
+        GridColumn::new("Title").width(292.0).fixed(true),
+        GridColumn::new("Artist").width(154.0).priority(2),
+        GridColumn::new("Album").width(144.0).priority(3),
+        GridColumn::new("Year")
+            .width(52.0)
+            .priority(4)
+            .align(TextAlign::End),
+        GridColumn::new("Time").width(64.0).align(TextAlign::End),
         // CUI hands the spare width to the last shown column, so the heart
         // lives there and is pushed to the right edge with a spacer.
         GridColumn::new("").width(56.0),
@@ -558,6 +562,7 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
                     .find(|album| album.title == title)
                     .map(|album| album.id)
             });
+            let year = song.year.map(|year| year.to_string()).unwrap_or_default();
             let duration = song.duration_secs;
             let favorite = song.is_favorite;
             let cover_tex = state
@@ -611,6 +616,7 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
                     ui.text(&shorten_px(&album, 140.0));
                 }
             });
+            ui.grid_cell_text(&year);
             ui.grid_cell_text(&clock(duration));
             ui.grid_cell(|ui| {
                 ui.row(BoxOpts::new().width(Size::Fill), |ui| {
