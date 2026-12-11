@@ -347,6 +347,13 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                     rail(ui, &picks, |ui, song| quick_tile(ui, state, song, &ids));
                 }
 
+                let recent: Vec<Song> = state.library.recent.iter().take(10).cloned().collect();
+                if !recent.is_empty() {
+                    ui.heading("Recently played", 2);
+                    let ids: Vec<i64> = recent.iter().map(|song| song.id).collect();
+                    rail(ui, &recent, |ui, song| quick_tile(ui, state, song, &ids));
+                }
+
                 if !albums.is_empty() {
                     ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
                         ui.heading("Recently added", 2);
