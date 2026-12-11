@@ -86,7 +86,7 @@ pub fn playlist(ui: &mut Ui, state: &mut State, id: i64) {
                 "Add songs from a song's right-click menu.",
             );
         } else {
-            song_rows(ui, state, &ids, Size::Fill);
+            song_rows(ui, state, &ids, Size::Grow(1.0));
         }
     });
     if state.playlist_cover_for == Some(id) {

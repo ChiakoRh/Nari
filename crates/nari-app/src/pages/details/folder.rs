@@ -68,7 +68,7 @@ pub fn folder(ui: &mut Ui, state: &mut State, id: i64) {
                 "This folder has no scanned tracks.",
             );
         } else {
-            song_rows(ui, state, &ids, Size::Fill);
+            song_rows(ui, state, &ids, Size::Grow(1.0));
         }
     });
 }

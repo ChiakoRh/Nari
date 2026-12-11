@@ -51,7 +51,7 @@ pub fn album(ui: &mut Ui, state: &mut State, id: i64) {
                 "This album has no tracks in the library.",
             );
         } else {
-            song_rows(ui, state, &ids, Size::Fill);
+            song_rows(ui, state, &ids, Size::Grow(1.0));
         }
     });
 }

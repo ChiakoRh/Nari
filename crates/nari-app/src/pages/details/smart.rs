@@ -55,7 +55,7 @@ pub fn smart(ui: &mut Ui, state: &mut State, id: i64) {
                 "Edit a tag or loosen a rule.",
             );
         } else {
-            song_rows(ui, state, &ids, Size::Fill);
+            song_rows(ui, state, &ids, Size::Grow(1.0));
         }
     });
 }

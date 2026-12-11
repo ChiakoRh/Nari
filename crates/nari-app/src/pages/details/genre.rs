@@ -50,7 +50,7 @@ pub fn genre(ui: &mut Ui, state: &mut State, id: i64) {
                 "Nothing in the library carries this genre.",
             );
         } else {
-            song_rows(ui, state, &ids, Size::Fill);
+            song_rows(ui, state, &ids, Size::Grow(1.0));
         }
     });
 }
