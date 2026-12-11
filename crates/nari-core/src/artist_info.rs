@@ -14,7 +14,6 @@ use crate::http;
 use crate::{Database, Result};
 
 const DEEZER_BASE: &str = "https://api.deezer.com";
-const LASTFM_BASE: &str = "https://ws.audioscrobbler.com/2.0/";
 
 #[derive(Debug, Deserialize)]
 struct DeezerSearch {
@@ -363,98 +362,6 @@ fn save_artist_image(artist_id: i64, bytes: &[u8]) -> Option<PathBuf> {
     Some(path)
 }
 
-fn lastfm_info(
-    client: &reqwest::blocking::Client,
-    name: &str,
-    api_key: &str,
-) -> Option<ArtistInfo> {
-    #[derive(Deserialize)]
-    struct SimilarArtist {
-        name: String,
-    }
-    #[derive(Deserialize)]
-    struct Bio {
-        #[serde(default)]
-        summary: String,
-    }
-    #[derive(Deserialize)]
-    struct Tag {
-        name: String,
-    }
-    #[derive(Deserialize)]
-    struct Inner {
-        #[serde(default)]
-        bio: Option<Bio>,
-        #[serde(default)]
-        similar: Option<Similar>,
-        #[serde(default)]
-        tags: Option<Tags>,
-    }
-    #[derive(Deserialize)]
-    struct Similar {
-        #[serde(default)]
-        artist: Vec<SimilarArtist>,
-    }
-    #[derive(Deserialize)]
-    struct Tags {
-        #[serde(default)]
-        tag: Vec<Tag>,
-    }
-    #[derive(Deserialize)]
-    struct Root {
-        artist: Inner,
-    }
-
-    let response = client
-        .get(LASTFM_BASE)
-        .query(&[
-            ("method", "artist.getinfo"),
-            ("artist", name),
-            ("api_key", api_key),
-            ("format", "json"),
-        ])
-        .send()
-        .ok()?
-        .error_for_status()
-        .ok()?;
-    let root: Root = response.json().ok()?;
-
-    // Last.fm appends a "Read more on Last.fm" link to every summary.
-    let bio = root
-        .artist
-        .bio
-        .map(|bio| bio.summary)
-        .map(|summary| {
-            summary
-                .split("<a href")
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_string()
-        })
-        .filter(|summary| !summary.is_empty());
-
-    Some(ArtistInfo {
-        bio,
-        tags: root
-            .artist
-            .tags
-            .map(|tags| tags.tag.into_iter().map(|tag| tag.name).collect())
-            .unwrap_or_default(),
-        similar: root
-            .artist
-            .similar
-            .map(|similar| {
-                similar
-                    .artist
-                    .into_iter()
-                    .map(|artist| artist.name)
-                    .collect()
-            })
-            .unwrap_or_default(),
-    })
-}
-
 /// Fetches what is missing for one artist and stores it. Artwork is stored as
 /// a file path on the artist row; bio and similar artists as text.
 pub fn enrich_artist(db: &Database, artist_id: i64, lastfm_key: Option<&str>) -> Result<()> {
@@ -484,11 +391,11 @@ pub fn enrich_artist(db: &Database, artist_id: i64, lastfm_key: Option<&str>) ->
     }
 
     if let Some(key) = lastfm_key {
-        if let Some(info) = lastfm_info(&client, &name, key) {
-            let similar = serde_json::to_string(&info.similar).unwrap_or_default();
+        if let Some(facts) = crate::lastfm::artist_facts(&name, key) {
+            let similar = serde_json::to_string(&facts.similar).unwrap_or_default();
             db.conn.execute(
                 "UPDATE artists SET bio = ?1, similar = ?2, updated_at = ?3 WHERE id = ?4",
-                rusqlite::params![info.bio, similar, crate::db::now_secs(), artist_id],
+                rusqlite::params![facts.bio, similar, crate::db::now_secs(), artist_id],
             )?;
         }
     }

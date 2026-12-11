@@ -567,7 +567,7 @@ pub struct State {
     /// One channel per running slow task. Several can overlap (a watcher
     /// rescan while an artwork fetch is running), and a single slot dropped
     /// the first result on the floor.
-    pub job_rxs: Vec<std::sync::mpsc::Receiver<String>>,
+    pub job_rxs: Vec<Job<String>>,
     pub export_picker: bool,
     pub import_picker: bool,
     pub song_grid: GridState,
@@ -592,9 +592,9 @@ pub struct State {
     pub stats: Option<StatsData>,
     stats_at: std::time::Instant,
     /// A network lyrics lookup started from the Lyrics page.
-    pub lyrics_rx: Option<std::sync::mpsc::Receiver<(i64, Option<Lyrics>)>>,
+    pub lyrics_rx: Option<Job<(i64, Option<Lyrics>)>>,
     /// A metadata lookup started from the song edit page.
-    pub metadata_rx: Option<std::sync::mpsc::Receiver<(i64, Vec<nari_core::metadata::Candidate>)>>,
+    pub metadata_rx: Option<Job<(i64, Vec<nari_core::metadata::Candidate>)>>,
     /// Song the metadata dialog belongs to; the candidates are its result.
     pub metadata_for: Option<i64>,
     pub metadata_results: Vec<nari_core::metadata::Candidate>,
@@ -602,12 +602,12 @@ pub struct State {
     /// the form has been put back into the state.
     pub metadata_search_requested: bool,
     /// A downloaded online cover waiting to be written to a song.
-    pub cover_fetch_rx: Option<std::sync::mpsc::Receiver<(i64, nari_core::Result<Vec<u8>>)>>,
+    pub cover_fetch_rx: Option<Job<(i64, nari_core::Result<Vec<u8>>)>>,
     /// One shot per launch: fill in artist photos that were never fetched.
     artists_fetched: bool,
     /// The artist photo picker, and the search feeding it.
     pub photo_pick: Option<PhotoPick>,
-    pub photo_rx: Option<std::sync::mpsc::Receiver<PhotoResult>>,
+    pub photo_rx: Option<Job<PhotoResult>>,
     /// Playback position is written to `resume.json` now and then, and read
     /// back once the player exists.
     resume_saved_frame: u64,
@@ -639,7 +639,7 @@ pub struct State {
     /// with `lyrics.lines`; it is only a reading aid and never saved.
     pub lyrics_alt: Option<Vec<String>>,
     pub lyrics_alt_label: Option<String>,
-    pub lyrics_alt_rx: Option<std::sync::mpsc::Receiver<(String, nari_core::Result<Vec<String>>)>>,
+    pub lyrics_alt_rx: Option<Job<(String, nari_core::Result<Vec<String>>)>>,
     /// Target language code for the translate button.
     pub lyrics_target: String,
     /// The timing bar is open on the lyrics page.
@@ -658,8 +658,7 @@ pub struct State {
     pub artwork_save_for: Option<i64>,
     pub artwork_save_picker: bool,
     /// The release check running off the UI thread.
-    pub update_rx:
-        Option<std::sync::mpsc::Receiver<Result<Option<nari_core::update::Release>, String>>>,
+    pub update_rx: Option<Job<Result<Option<nari_core::update::Release>, String>>>,
     pub update_status: UpdateStatus,
     /// True once the launch check has been started, so it runs once.
     update_checked: bool,
@@ -815,7 +814,10 @@ impl Default for State {
     }
 }
 
+mod jobs;
 mod library;
+
+pub use jobs::Job;
 mod lyrics;
 mod metadata;
 mod nav;

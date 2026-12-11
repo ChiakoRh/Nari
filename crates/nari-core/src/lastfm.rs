@@ -279,6 +279,105 @@ pub fn flush(db: &Database, credentials: &LastFmCredentials) -> Result<u64> {
     Ok(sent)
 }
 
+/// What Last.fm knows about an artist: its description, its tags and its
+/// neighbours. Same host and same JSON habits as a scrobble, so it lives here
+/// rather than repeating the endpoint in the artist module.
+#[derive(Debug, Default)]
+pub struct ArtistFacts {
+    pub bio: Option<String>,
+    pub tags: Vec<String>,
+    pub similar: Vec<String>,
+}
+
+pub fn artist_facts(name: &str, api_key: &str) -> Option<ArtistFacts> {
+    #[derive(Deserialize)]
+    struct SimilarArtist {
+        name: String,
+    }
+    #[derive(Deserialize)]
+    struct Bio {
+        #[serde(default)]
+        summary: String,
+    }
+    #[derive(Deserialize)]
+    struct Tag {
+        name: String,
+    }
+    #[derive(Deserialize)]
+    struct Inner {
+        #[serde(default)]
+        bio: Option<Bio>,
+        #[serde(default)]
+        similar: Option<Similar>,
+        #[serde(default)]
+        tags: Option<Tags>,
+    }
+    #[derive(Deserialize)]
+    struct Similar {
+        #[serde(default)]
+        artist: Vec<SimilarArtist>,
+    }
+    #[derive(Deserialize)]
+    struct Tags {
+        #[serde(default)]
+        tag: Vec<Tag>,
+    }
+    #[derive(Deserialize)]
+    struct Root {
+        artist: Inner,
+    }
+
+    let client = http::client().ok()?;
+    let response = client
+        .get(ENDPOINT)
+        .query(&[
+            ("method", "artist.getinfo"),
+            ("artist", name),
+            ("api_key", api_key),
+            ("format", "json"),
+        ])
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let root: Root = response.json().ok()?;
+
+    // Last.fm appends a "Read more on Last.fm" link to every summary.
+    let bio = root
+        .artist
+        .bio
+        .map(|bio| bio.summary)
+        .map(|summary| {
+            summary
+                .split("<a href")
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        })
+        .filter(|summary| !summary.is_empty());
+
+    Some(ArtistFacts {
+        bio,
+        tags: root
+            .artist
+            .tags
+            .map(|tags| tags.tag.into_iter().map(|tag| tag.name).collect())
+            .unwrap_or_default(),
+        similar: root
+            .artist
+            .similar
+            .map(|similar| {
+                similar
+                    .artist
+                    .into_iter()
+                    .map(|artist| artist.name)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    })
+}
+
 pub fn pending_count(db: &Database) -> Result<i64> {
     let count = db
         .conn

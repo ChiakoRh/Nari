@@ -59,17 +59,15 @@ impl State {
                 .map(|(name, _)| (*name).to_string())
                 .unwrap_or_else(|| target.clone())
         };
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.lyrics_alt_rx = Some(rx);
         self.toast(if translit {
             "Romanizing the lines…".to_string()
         } else {
             format!("Translating into {label}…")
         });
-        std::thread::spawn(move || {
+        self.lyrics_alt_rx = Some(Job::spawn(move || {
             let result = nari_core::lyrics::translate_lines(&lines, &target, translit);
-            let _ = tx.send((label, result));
-        });
+            (label, result)
+        }));
     }
 
     /// Drops the aid line, so the page goes back to the plain lyrics.

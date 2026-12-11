@@ -10,24 +10,20 @@ impl State {
         if self.update_rx.is_some() {
             return;
         }
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.update_rx = Some(rx);
         self.update_announce = announce;
         self.update_status = UpdateStatus::Checking;
-        std::thread::spawn(move || {
-            let result = nari_core::update::check(env!("CARGO_PKG_VERSION"))
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
-        });
+        self.update_rx = Some(Job::spawn(|| {
+            nari_core::update::check(env!("CARGO_PKG_VERSION")).map_err(|error| error.to_string())
+        }));
     }
 
     pub fn poll_update(&mut self) {
-        let Some(rx) = &self.update_rx else {
+        let Some(job) = &self.update_rx else {
             return;
         };
         let announce = self.update_announce;
-        match rx.try_recv() {
-            Ok(Ok(release)) => {
+        match job.poll() {
+            Some(Ok(Ok(release))) => {
                 self.update_rx = None;
                 self.online = true;
                 self.update_announce = false;
@@ -44,7 +40,7 @@ impl State {
                     }
                 }
             }
-            Ok(Err(message)) => {
+            Some(Ok(Err(message))) => {
                 self.update_rx = None;
                 self.online = false;
                 self.update_announce = false;
@@ -53,8 +49,8 @@ impl State {
                 }
                 self.update_status = UpdateStatus::Failed(message);
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            None => {}
+            Some(Err(())) => {
                 self.update_rx = None;
                 self.update_announce = false;
             }

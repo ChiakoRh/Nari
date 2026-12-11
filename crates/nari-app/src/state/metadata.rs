@@ -12,30 +12,26 @@ impl State {
             self.toast("Open a song's tags before searching");
             return;
         };
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.metadata_rx = Some(rx);
         self.toast("Searching metadata…");
-        std::thread::spawn(move || {
+        self.metadata_rx = Some(Job::spawn(move || {
             let candidates = nari_core::metadata::search(
                 &song.title,
                 song.artists.first().map(String::as_str).unwrap_or(""),
                 8,
             )
             .unwrap_or_default();
-            let _ = tx.send((song.id, candidates));
-        });
+            (song.id, candidates)
+        }));
     }
 
     /// Downloads a candidate's cover and makes it the song's cover once the
     /// bytes arrive; the frame loop polls the channel.
     pub fn fetch_cover(&mut self, song_id: i64, url: &str) {
         let url = nari_core::metadata::larger_cover(url);
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.cover_fetch_rx = Some(rx);
         self.toast("Downloading the cover…");
-        std::thread::spawn(move || {
-            let _ = tx.send((song_id, nari_core::metadata::download(&url)));
-        });
+        self.cover_fetch_rx = Some(Job::spawn(move || {
+            (song_id, nari_core::metadata::download(&url))
+        }));
     }
 
     /// Copies a candidate into the open tag form. Nothing is written until the
@@ -101,10 +97,8 @@ impl State {
         let Some(song) = self.now_playing().cloned() else {
             return;
         };
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.lyrics_rx = Some(rx);
         self.toast("Searching lyrics…");
-        std::thread::spawn(move || {
+        self.lyrics_rx = Some(Job::spawn(move || {
             let lyrics = nari_core::lyrics::lyrics_for(
                 std::path::Path::new(&song.path),
                 &song.title,
@@ -112,8 +106,8 @@ impl State {
                 song.album.as_deref(),
                 song.duration_secs,
             );
-            let _ = tx.send((song.id, lyrics));
-        });
+            (song.id, lyrics)
+        }));
     }
 
     pub fn fetch_missing_artist_images(&mut self) {
@@ -153,10 +147,8 @@ impl State {
             link: ryuko::TextBuffer::default(),
             choosing: false,
         });
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.photo_rx = Some(rx);
         let name = name.to_string();
-        std::thread::spawn(move || {
+        self.photo_rx = Some(Job::spawn(move || {
             let candidates =
                 nari_core::artist_info::artist_photo_candidates(&name).unwrap_or_default();
             let previews = nari_core::artist_info::photo_previews(artist_id, candidates);
@@ -171,8 +163,8 @@ impl State {
                     )
                 })
                 .collect();
-            let _ = tx.send((artist_id, tiles));
-        });
+            (artist_id, tiles)
+        }));
     }
 
     /// Replaces the artist's picture with the chosen one. The cached texture is

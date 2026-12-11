@@ -611,29 +611,21 @@ impl State {
     /// Like `spawn_job`, but stays silent unless the task found something to
     /// say. Used by the folder watcher, which fires on its own schedule.
     pub fn spawn_quiet_job(&mut self, task: impl FnOnce() -> String + Send + 'static) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.job_rxs.push(rx);
-        std::thread::spawn(move || {
-            let _ = tx.send(task());
-        });
+        self.job_rxs.push(Job::spawn(task));
     }
 
     /// Runs a slow task off the UI thread and reports it when it finishes.
     /// The task gets its own database connection because a rusqlite handle
     /// cannot be shared across threads.
     pub fn spawn_job(&mut self, name: &str, task: impl FnOnce() -> String + Send + 'static) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.job_rxs.push(rx);
         self.toast(format!("{name}…"));
-        std::thread::spawn(move || {
-            let _ = tx.send(task());
-        });
+        self.job_rxs.push(Job::spawn(task));
     }
 
     pub fn poll_jobs(&mut self, ui: &mut ryuko::Ui) {
-        if let Some(rx) = &self.photo_rx {
-            match rx.try_recv() {
-                Ok((artist_id, tiles)) => {
+        if let Some(job) = &self.photo_rx {
+            match job.poll() {
+                Some(Ok((artist_id, tiles))) => {
                     self.photo_rx = None;
                     if let Some(pick) = self.photo_pick.as_mut() {
                         // A result for a picker that was closed or reopened on
@@ -653,8 +645,8 @@ impl State {
                         }
                     }
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                None => {}
+                Some(Err(())) => {
                     // The thread died before answering; say so instead of
                     // leaving the dialog on "searching" for good.
                     self.photo_rx = None;
@@ -664,9 +656,9 @@ impl State {
                 }
             }
         }
-        if let Some(rx) = &self.lyrics_alt_rx {
-            match rx.try_recv() {
-                Ok((label, result)) => {
+        if let Some(job) = &self.lyrics_alt_rx {
+            match job.poll() {
+                Some(Ok((label, result))) => {
                     self.lyrics_alt_rx = None;
                     match result {
                         Ok(lines) => {
@@ -676,13 +668,13 @@ impl State {
                         Err(error) => self.toast(format!("No translation: {error}")),
                     }
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.lyrics_alt_rx = None,
+                None => {}
+                Some(Err(())) => self.lyrics_alt_rx = None,
             }
         }
-        if let Some(rx) = &self.cover_fetch_rx {
-            match rx.try_recv() {
-                Ok((song_id, result)) => {
+        if let Some(job) = &self.cover_fetch_rx {
+            match job.poll() {
+                Some(Ok((song_id, result))) => {
                     self.cover_fetch_rx = None;
                     let written = match (&self.db, result) {
                         (Some(db), Ok(bytes)) => {
@@ -714,13 +706,13 @@ impl State {
                         Err(error) => self.toast(format!("Cover download failed: {error}")),
                     }
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.cover_fetch_rx = None,
+                None => {}
+                Some(Err(())) => self.cover_fetch_rx = None,
             }
         }
-        if let Some(rx) = &self.metadata_rx {
-            match rx.try_recv() {
-                Ok((song_id, candidates)) => {
+        if let Some(job) = &self.metadata_rx {
+            match job.poll() {
+                Some(Ok((song_id, candidates))) => {
                     self.metadata_rx = None;
                     self.metadata_for = Some(song_id);
                     self.metadata_results = candidates;
@@ -729,13 +721,13 @@ impl State {
                         self.toast("No metadata matched this track");
                     }
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.metadata_rx = None,
+                None => {}
+                Some(Err(())) => self.metadata_rx = None,
             }
         }
-        if let Some(rx) = &self.lyrics_rx {
-            match rx.try_recv() {
-                Ok((song_id, lyrics)) => {
+        if let Some(job) = &self.lyrics_rx {
+            match job.poll() {
+                Some(Ok((song_id, lyrics))) => {
                     self.lyrics_rx = None;
                     self.lyrics_for = Some(song_id);
                     self.lyrics = lyrics;
@@ -745,18 +737,18 @@ impl State {
                         self.toast("Lyrics loaded");
                     }
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.lyrics_rx = None,
+                None => {}
+                Some(Err(())) => self.lyrics_rx = None,
             }
         }
         let mut messages: Vec<String> = Vec::new();
-        self.job_rxs.retain_mut(|rx| match rx.try_recv() {
-            Ok(message) => {
+        self.job_rxs.retain(|job| match job.poll() {
+            None => true,
+            Some(Ok(message)) => {
                 messages.push(message);
                 false
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => true,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+            Some(Err(())) => false,
         });
         if messages.is_empty() {
             return;
