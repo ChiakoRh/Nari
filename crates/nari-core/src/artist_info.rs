@@ -43,15 +43,42 @@ pub struct ArtistInfo {
 
 /// Case and punctuation blind comparison, so `星街すいせい` still matches its
 /// Deezer entry and `Ado` does not match `Adorable`.
+fn names_match_clean(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 fn names_match(a: &str, b: &str) -> bool {
-    fn clean(value: &str) -> String {
-        value
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    }
-    clean(a) == clean(b)
+    names_match_clean(a) == names_match_clean(b)
+}
+
+/// Deezer answers with a grey silhouette served from a URL whose hash segment
+/// is empty (`/images/artist//1000x1000-...jpg`) when it has no photo of the
+/// artist. Only the empty-hash shape is a placeholder; every real picture
+/// carries a hash there.
+fn is_placeholder_picture(url: &str) -> bool {
+    let mut segments = url.split('/');
+    segments
+        .find(|segment| *segment == "artist")
+        .and_then(|_| segments.next())
+        .map_or(true, str::is_empty)
+}
+
+/// Tag rows for compilations, untagged files and folders are not people.
+/// Searching Deezer for them returns a stranger who happens to carry the name.
+fn is_person(name: &str) -> bool {
+    const NOT_A_PERSON: [&str; 6] = [
+        "",
+        "unknown",
+        "unknownartist",
+        "various",
+        "variousartists",
+        "variousartist",
+    ];
+    !NOT_A_PERSON.contains(&names_match_clean(name).as_str())
 }
 
 fn artist_image_url(client: &reqwest::blocking::Client, name: &str) -> Option<String> {
@@ -69,15 +96,12 @@ fn artist_image_url(client: &reqwest::blocking::Client, name: &str) -> Option<St
         .iter()
         .find(|candidate| names_match(&candidate.name, name))?;
 
-    // Deezer uses a generic silhouette for artists it has no photo of; it is
-    // served from the same path, so a real avatar is the only thing we can
-    // trust by size.
     for url in [
         &artist.picture_xl,
         &artist.picture_big,
         &artist.picture_medium,
     ] {
-        if !url.is_empty() {
+        if !url.is_empty() && !is_placeholder_picture(url) {
             return Some(url.clone());
         }
     }
@@ -209,7 +233,7 @@ pub fn enrich_artist(db: &Database, artist_id: i64, lastfm_key: Option<&str>) ->
 
     let client = http::client()?;
 
-    if !has_image {
+    if !has_image && is_person(&name) {
         if let Some(url) = artist_image_url(&client, &name) {
             if let Some(bytes) = download(&client, &url) {
                 if let Some(path) = save_artist_image(artist_id, &bytes) {
@@ -346,6 +370,9 @@ pub fn fetch_missing_artist_images(db: &Database) -> Result<u64> {
     let client = http::client()?;
     let mut fetched = 0;
     for (artist_id, name) in artists {
+        if !is_person(&name) {
+            continue;
+        }
         let Some(url) = artist_image_url(&client, &name) else {
             continue;
         };
@@ -380,6 +407,27 @@ pub fn artist_bio(db: &Database, artist_id: i64) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deezer_placeholder_picture_is_rejected() {
+        // The shape Deezer serves for an artist it has no photo of.
+        assert!(is_placeholder_picture(
+            "https://cdn-images.dzcdn.net/images/artist//1000x1000-000000-80-0-0.jpg"
+        ));
+        assert!(!is_placeholder_picture(
+            "https://cdn-images.dzcdn.net/images/artist/38a1a9152acf988028d10d989701a83c/1000x1000-000000-80-0-0.jpg"
+        ));
+    }
+
+    #[test]
+    fn placeholder_names_are_not_looked_up() {
+        assert!(!is_person("Unknown Artist"));
+        assert!(!is_person("unknown_artist"));
+        assert!(!is_person("Various Artists"));
+        assert!(!is_person("  "));
+        assert!(is_person("Ado"));
+        assert!(is_person("King Gnu"));
+    }
 
     #[test]
     fn names_match_ignores_case_and_punctuation() {
