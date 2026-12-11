@@ -33,6 +33,11 @@ pub fn artist(ui: &mut Ui, state: &mut State, id: i64) {
     frame(ui, |ui| {
         detail_header(ui, state, &artist.name, &subtitle, texture, true, &ids);
         ui.row(BoxOpts::new().gap(8.0), |ui| {
+            // Same heart the songs use, so a liked artist reads the same way
+            // as a liked track.
+            if crate::widgets::heart(ui, artist.is_favorite) {
+                state.toggle_artist_favorite(id);
+            }
             if ui.button(
                 "Fetch artwork and bio",
                 ButtonOpts::new().icon(icons::DOWNLOAD),

@@ -332,6 +332,15 @@ fn build_palette(hue: f32, dark: bool, variant: Variant, style: Style) -> Palett
     }
 }
 
+/// The built-in CUI accents, which are Nari's fixed colour themes. The name
+/// round-trips through settings, so a theme survives a restart without a
+/// second numbering scheme.
+pub fn parse_accent(name: &str) -> Option<ryuko::Accent> {
+    ryuko::Accent::ALL
+        .into_iter()
+        .find(|accent| accent.name().eq_ignore_ascii_case(name))
+}
+
 /// Nari follows the library's own artwork instead of a fixed accent. The whole
 /// palette is rebuilt from the accent's hue so the text keeps its contrast,
 /// which a plain mix into a fixed palette cannot guarantee. Rebuilding is cheap

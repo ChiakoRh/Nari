@@ -134,13 +134,21 @@ pub fn albums(ui: &mut Ui, state: &mut State) {
 
 pub fn artists(ui: &mut Ui, state: &mut State) {
     frame(ui, |ui| {
+        // Untagged files and compilations are not people; Nora keeps them
+        // out of this grid too.
+        let mut artists: Vec<nari_core::ipc::Artist> = state
+            .library
+            .artists
+            .iter()
+            .filter(|artist| nari_core::artist_info::is_person(&artist.name))
+            .cloned()
+            .collect();
         page_header(
             ui,
             "Artists",
-            &count_label(state.library.artists.len(), "artist", "artists"),
+            &count_label(artists.len(), "artist", "artists"),
         );
         let order = tile_order(ui, state, "artist-sort", "Name");
-        let mut artists = state.library.artists.clone();
         if order == TileOrder::Count {
             artists.sort_by_key(|artist| std::cmp::Reverse(artist.song_count));
         }
@@ -171,8 +179,8 @@ pub fn genres(ui: &mut Ui, state: &mut State) {
             ui,
             "genre-grid",
             genres.len(),
-            4,
-            98.0,
+            3,
+            106.0,
             Size::Fill,
             |ui, index| {
                 let genre = genres[index].clone();
@@ -229,7 +237,14 @@ pub fn folders(ui: &mut Ui, state: &mut State) {
                         .pad(12.0)
                         .gap(4.0),
                     |ui| {
-                        ui.text(&folder.path);
+                        ui.row(BoxOpts::new().gap(8.0), |ui| {
+                            ui.icon(
+                                icons::FOLDER,
+                                16.0,
+                                ryuko::Color::token(ryuko::Token::TextSecondary),
+                            );
+                            ui.text(&folder.path);
+                        });
                         let count = count_label(folder.song_count as usize, "song", "songs");
                         if folder.is_blacklisted {
                             ui.muted(&format!("{count} · ignored"));

@@ -86,7 +86,7 @@ impl State {
                     }
                 }
             }
-            self.accent = crate::theme::pick_accent(&self.library.songs);
+            self.refresh_accent();
             self.sync_watch();
         }
 
@@ -173,8 +173,19 @@ impl State {
                 }
             }
         }
-        self.accent = crate::theme::pick_accent(&self.library.songs);
+        self.refresh_accent();
         self.sync_watch();
+    }
+
+    /// A reload must not steal the palette from the track that is playing.
+    /// Fetching artwork or editing tags reloads every song, and `pick_accent`
+    /// would otherwise choose some other cover's colour.
+    pub(crate) fn refresh_accent(&mut self) {
+        let playing = self
+            .now_playing()
+            .and_then(|song| song.accent.as_deref())
+            .and_then(crate::theme::parse_hex);
+        self.accent = playing.or_else(|| crate::theme::pick_accent(&self.library.songs));
     }
 
     pub fn now_playing(&self) -> Option<&Song> {
@@ -213,6 +224,22 @@ impl State {
             "save the favorite",
         );
         if let Some(entry) = self.library.songs.iter_mut().find(|s| s.id == song_id) {
+            entry.is_favorite = value;
+        }
+    }
+
+    /// Nora lets an artist carry the same heart a song does; the flag already
+    /// lived in the schema and in `Artist`, only the toggle was missing.
+    pub fn toggle_artist_favorite(&mut self, artist_id: i64) {
+        let Some(artist) = self.library.artist(artist_id).cloned() else {
+            return;
+        };
+        let value = !artist.is_favorite;
+        self.write(
+            |db| queries::set_artist_favorite(db, artist_id, value),
+            "save the artist favorite",
+        );
+        if let Some(entry) = self.library.artists.iter_mut().find(|a| a.id == artist_id) {
             entry.is_favorite = value;
         }
     }

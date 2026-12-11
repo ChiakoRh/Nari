@@ -292,6 +292,15 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         .take(5)
         .cloned()
         .collect::<Vec<_>>();
+    // Nora keeps a "most loved" rail on Home; the same heart marks them here.
+    let loved = state
+        .library
+        .artists
+        .iter()
+        .filter(|artist| artist.is_favorite && nari_core::artist_info::is_person(&artist.name))
+        .take(5)
+        .cloned()
+        .collect::<Vec<_>>();
     let songs = state.library.songs.len();
     let played = state.now_playing().map(|song| song.title.clone());
 
@@ -357,6 +366,13 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                         }
                     });
                     rail(ui, &albums, |ui, album| album_tile(ui, state, album, TILE));
+                }
+
+                if !loved.is_empty() {
+                    ui.heading("Favorite artists", 2);
+                    rail(ui, &loved, |ui, artist| {
+                        artist_tile(ui, state, artist, TILE)
+                    });
                 }
 
                 if !artists.is_empty() {

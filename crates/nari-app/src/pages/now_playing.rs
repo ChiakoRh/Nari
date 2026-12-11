@@ -136,9 +136,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                                 ) {
                                     state.next();
                                 }
-                                if ui
-                                    .icon_button(icons::REPEAT, ButtonOpts::new().tooltip("Repeat"))
-                                {
+                                if crate::widgets::repeat_button(ui, state.repeat) {
                                     let next = match state.repeat {
                                         nari_core::queue::RepeatMode::Off => {
                                             nari_core::queue::RepeatMode::All

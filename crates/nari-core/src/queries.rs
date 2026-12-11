@@ -563,6 +563,14 @@ pub fn set_favorite(db: &Database, song_id: i64, value: bool) -> Result<()> {
     Ok(())
 }
 
+pub fn set_artist_favorite(db: &Database, artist_id: i64, value: bool) -> Result<()> {
+    db.conn.execute(
+        "UPDATE artists SET is_favorite = ?1, updated_at = ?2 WHERE id = ?3",
+        params![i64::from(value), crate::db::now_secs(), artist_id],
+    )?;
+    Ok(())
+}
+
 pub fn favorite_songs(db: &Database) -> Result<Vec<Song>> {
     let sql = format!("{SONG_SELECT} WHERE s.is_favorite = 1 ORDER BY s.title_ci, s.id");
     let mut statement = db.conn.prepare(&sql)?;

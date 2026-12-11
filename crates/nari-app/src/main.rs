@@ -167,6 +167,19 @@ fn main() {
             ui.set_theme(mode);
             state.accent_applied = None;
         }
+        // A fixed colour theme is a CUI accent; it is applied before the
+        // dynamic palette so a cover can still override the accent tokens.
+        if let Some(accent) = state
+            .settings
+            .accent
+            .as_deref()
+            .and_then(theme::parse_accent)
+        {
+            if ui.accent() != accent {
+                ui.set_accent(accent);
+                state.accent_applied = None;
+            }
+        }
         theme::apply_accent(
             ui,
             if state.settings.dynamic_theme {
@@ -207,6 +220,13 @@ fn main() {
                 chrome::player_bar(ui, &mut state);
             },
         );
+        // CUI paints on input or animation only. A running track moves the
+        // playhead, the lyrics and the seek bar with no input at all, so the
+        // loop asks for the next frame itself; a quarter second keeps the bar
+        // current without paying for a 60 fps repaint.
+        if state.playing {
+            ui.request_wakeup(0.25);
+        }
         pages::overlays::overlays(ui, &mut state);
         // Debug aid: `NARI_TRACE=1` logs the frame rate, so playback cost can be
         // compared against idle without a profiler.

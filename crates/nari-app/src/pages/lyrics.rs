@@ -6,11 +6,15 @@ use ryuko::{icons, BoxOpts, ButtonOpts, ButtonVariant, PopoverOpts, ScrollOpts, 
 
 use crate::pages::frame;
 use crate::state::State;
+use crate::theme;
 use crate::widgets::{cover, empty};
 
 /// Every line is the same height so the scroll target can be computed without
 /// measuring per frame; the active line grows by type size, not by box height.
-const LINE_HEIGHT: f32 = 34.0;
+/// The list is drawn at 1.25x the interface scale, so a lyric line reads at
+/// body size even before it becomes the active heading.
+const LINE_HEIGHT: f32 = 52.0;
+const LYRIC_SCALE: f32 = 1.45;
 
 pub fn page(ui: &mut Ui, state: &mut State) {
     let Some(song) = state.now_playing().cloned() else {
@@ -166,6 +170,10 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                     LINE_HEIGHT
                 };
                 let mut tops: Vec<f32> = Vec::with_capacity(lyrics.lines.len());
+                // Lyrics are read from a metre away, not scanned like a table.
+                // The scale covers the whole list, then goes back for the rest
+                // of the page, which was already laid out.
+                theme::apply_font_scale(ui, state.settings.font_scale * LYRIC_SCALE);
                 ui.scroll(
                     ScrollOpts::new()
                         .id("lyrics-list")
@@ -186,22 +194,24 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                                     .width(Size::Fill)
                                     .height(Size::Px(row_height)),
                                 |ui| {
-                                    ui.column(
-                                        BoxOpts::new().width(Size::Grow(1.0)).gap(2.0),
-                                        |ui| {
-                                            if is_active {
-                                                ui.heading(&line.text, 2);
-                                            } else if ui.button(
-                                                &line.text,
-                                                ButtonOpts::new().variant(ButtonVariant::Ghost),
-                                            ) {
-                                                seek = Some(line.time_ms);
-                                            }
-                                            if let Some(row) = translation {
-                                                ui.muted(row);
-                                            }
-                                        },
-                                    );
+                                    // Nari centres the words under the header,
+                                    // the way Nora does; two spacers split the
+                                    // spare width evenly.
+                                    ui.spacer();
+                                    ui.column(BoxOpts::new().gap(2.0), |ui| {
+                                        if is_active {
+                                            ui.heading(&line.text, 2);
+                                        } else if ui.button(
+                                            &line.text,
+                                            ButtonOpts::new().variant(ButtonVariant::Ghost),
+                                        ) {
+                                            seek = Some(line.time_ms);
+                                        }
+                                        if let Some(row) = translation {
+                                            ui.muted(row);
+                                        }
+                                    });
+                                    ui.spacer();
                                 },
                             );
                             if let Some(time_ms) = seek {
@@ -212,6 +222,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                         }
                     },
                 );
+                theme::apply_font_scale(ui, state.settings.font_scale);
                 if let Some(index) = active {
                     if state.lyrics_anchor != Some((song.id, index)) {
                         state.lyrics_anchor = Some((song.id, index));

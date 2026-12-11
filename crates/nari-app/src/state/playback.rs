@@ -43,6 +43,17 @@ impl State {
             self.save_resume();
         }
 
+        // The palette has to follow whatever mpv is playing, not only a
+        // track the listener started: an automatic next and a restored
+        // session arrive here with no other code setting the accent.
+        let track_accent = self
+            .now_playing()
+            .and_then(|song| song.accent.as_deref())
+            .and_then(crate::theme::parse_hex);
+        if track_accent.is_some() {
+            self.accent = track_accent;
+        }
+
         self.scrobbler.observe(
             self.now_path.as_deref(),
             self.position,
@@ -92,6 +103,7 @@ impl State {
                 .collect();
             let _ = player.load_queue(&paths);
             let _ = player.play_index(start);
+            self.mpv_order = self.queue.entries().iter().map(|e| e.song_id).collect();
         }
 
         if let Some(song) = self.library.song(song_id).cloned() {
@@ -163,8 +175,6 @@ impl State {
         }
     }
 
-    /* MISSING fade */
-
     pub fn next(&mut self) {
         let Some(index) = self.queue.next_index() else {
             return;
@@ -235,20 +245,36 @@ impl State {
         self.queue.set_repeat(self.repeat);
     }
 
-    /// Pushes the current queue order to mpv and starts the current entry.
-    /// Needed after any reorder, because mpv keeps its own copy of the list.
+    /// Pushes the current queue order to mpv. Needed after any reorder,
+    /// because mpv keeps its own copy of the list. When the same songs are
+    /// already loaded, the order is sent as playlist moves: reloading would
+    /// stop the playing track and start it again at zero.
     pub fn apply_queue(&mut self) {
         let Some(player) = self.player.as_ref() else {
             return;
         };
+        let order: Vec<i64> = self.queue.entries().iter().map(|e| e.song_id).collect();
+        if order.is_empty() {
+            return;
+        }
+        if let Some(moves) = nari_core::queue::reorder_moves(&self.mpv_order, &order) {
+            for (from, to) in moves {
+                if player.move_playlist_entry(from, to).is_err() {
+                    break;
+                }
+            }
+            self.mpv_order = order;
+            return;
+        }
         let paths: Vec<&str> = self
             .queue
             .entries()
             .iter()
             .map(|entry| entry.path.as_str())
             .collect();
-        if !paths.is_empty() && player.load_queue(&paths).is_ok() {
+        if player.load_queue(&paths).is_ok() {
             let _ = player.play_index(self.queue.position());
+            self.mpv_order = order;
         }
     }
 
@@ -327,6 +353,7 @@ impl State {
         if player.load_queue(&[song.path.as_str()]).is_err() {
             return;
         }
+        self.mpv_order = vec![song.id];
         let _ = player.play_index(0);
         let _ = player.pause();
         self.resume_target = Some(position);
@@ -334,6 +361,9 @@ impl State {
         self.position = position;
         self.now_path = Some(song.path.clone());
         self.duration = song.duration_secs;
+        // The restored track owns the palette from the first frame, not the
+        // cover `pick_accent` happened to like at startup.
+        self.refresh_accent();
     }
 
     /// Moves the file to the Recycle Bin and drops the row. Playback stops

@@ -197,6 +197,72 @@ pub fn heart(ui: &mut Ui, active: bool) -> bool {
     result.clicked
 }
 
+/// The repeat control, with the mode drawn on it. CUI has one repeat glyph
+/// and no repeat-one variant, so the "1" is painted beside it instead of
+/// leaving two modes that look identical.
+pub fn repeat_button(ui: &mut Ui, mode: nari_core::queue::RepeatMode) -> bool {
+    use nari_core::queue::RepeatMode;
+
+    let on = mode != RepeatMode::Off;
+    let color = if on {
+        Color::token(Token::Accent)
+    } else {
+        Color::token(Token::TextSecondary)
+    };
+    let hover = Color::token(Token::Hover);
+    let pressed = Color::token(Token::Active);
+    let ring = Color::token(Token::FocusRing);
+    let name = match mode {
+        RepeatMode::Off => "repeat-off",
+        RepeatMode::All => "repeat-all",
+        RepeatMode::One => "repeat-one",
+    };
+    let look = Rc::new(Cell::new(HeartLook {
+        focused: ui.focus_visible(ui.make_id(name)),
+        ..HeartLook::default()
+    }));
+    let painter = look.clone();
+    let result = ui.canvas(
+        name,
+        Size::Px(HEART_BUTTON),
+        Size::Px(HEART_BUTTON),
+        CanvasOpts::new().focusable(true),
+        move |canvas| {
+            let rect = canvas.rect();
+            let look = painter.get();
+            if look.pressed {
+                canvas.fill_rect(rect, 10.0, pressed);
+            } else if look.hovered {
+                canvas.fill_rect(rect, 10.0, hover);
+            }
+            let glyph = Rect {
+                x: rect.x + (rect.w - HEART_GLYPH) / 2.0,
+                y: rect.y + (rect.h - HEART_GLYPH) / 2.0,
+                w: HEART_GLYPH,
+                h: HEART_GLYPH,
+            };
+            canvas.icon(icons::REPEAT, glyph, HEART_GLYPH, color);
+            if mode == RepeatMode::One {
+                canvas.text(
+                    "1",
+                    (rect.x + rect.w - 11.0, rect.y + rect.h - 8.0),
+                    9.0,
+                    color,
+                );
+            }
+            if look.focused {
+                canvas.stroke_rect(rect, 10.0, ring, 2.0);
+            }
+        },
+    );
+    look.set(HeartLook {
+        hovered: result.hovered,
+        pressed: result.pressed,
+        focused: ui.focus_visible(ui.make_id(name)),
+    });
+    result.clicked
+}
+
 const HEART_BUTTON: f32 = 36.0;
 const HEART_GLYPH: f32 = 16.0;
 
@@ -638,8 +704,11 @@ pub fn artist_tile(ui: &mut Ui, state: &mut State, artist: &nari_core::ipc::Arti
                 artist_picture(ui, &artist.name, texture, width - 32.0);
                 ui.spacer();
             });
-            ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+            ui.row(BoxOpts::new().width(Size::Fill).gap(4.0), |ui| {
                 ui.spacer();
+                if artist.is_favorite {
+                    ui.icon(icons::HEART, 12.0, Color::token(Token::Accent));
+                }
                 ui.text(&shorten(&artist.name, 22));
                 ui.spacer();
             });
@@ -659,6 +728,14 @@ pub fn artist_tile(ui: &mut Ui, state: &mut State, artist: &nari_core::ipc::Arti
             state.play_artist(artist.id);
             state.queue.shuffle();
             state.apply_queue();
+        }
+        let like = if artist.is_favorite {
+            "Unlike artist"
+        } else {
+            "Like artist"
+        };
+        if ui.menu_item(like, MenuItemOpts::new().icon(icons::HEART)) {
+            state.toggle_artist_favorite(artist.id);
         }
         if ui.menu_item("Info", MenuItemOpts::new().icon(icons::INFO)) {
             state.navigate(Page::ArtistInfo(artist.id));
@@ -759,11 +836,28 @@ pub fn genre_tile(ui: &mut Ui, state: &mut State, genre: &nari_core::ipc::Genre,
             .hoverable(true)
             .width(Size::Px(width))
             .height(Size::Px(96.0))
-            .pad(14.0)
+            .pad(12.0)
             .gap(4.0),
         |ui| {
-            ui.text(&shorten(&genre.name, 26));
-            ui.secondary(&count_label(genre.song_count as usize, "song", "songs"));
+            // Nora draws a genre through the first cover it owns, sideways. The
+            // text-only card was the one page with no artwork at all.
+            let texture = state
+                .library
+                .songs
+                .iter()
+                .find(|song| {
+                    song.genres
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(&genre.name))
+                })
+                .and_then(|song| state.cover(song));
+            ui.row(BoxOpts::new().width(Size::Fill).gap(12.0), |ui| {
+                cover(ui, texture, 72.0, 8.0);
+                ui.column(BoxOpts::new().gap(2.0), |ui| {
+                    ui.text(&shorten(&genre.name, 20));
+                    ui.muted(&count_label(genre.song_count as usize, "song", "songs"));
+                });
+            });
         },
     );
 

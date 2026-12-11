@@ -225,6 +225,39 @@ fn shuffle_in_place(entries: &mut [QueueEntry]) {
     }
 }
 
+/// The playlist moves that turn `from` into `to`, as `(from, to)` index
+/// pairs. mpv can reorder its own playlist, which keeps the playing track
+/// playing; reloading the list instead starts it again from zero. `None`
+/// means the two orders are not the same set of songs, so a reload is the
+/// only way.
+pub fn reorder_moves(from: &[i64], to: &[i64]) -> Option<Vec<(usize, usize)>> {
+    if from.len() != to.len() {
+        return None;
+    }
+    let mut pending = from.to_vec();
+    let mut sorted_from = pending.clone();
+    sorted_from.sort_unstable();
+    let mut sorted_to = to.to_vec();
+    sorted_to.sort_unstable();
+    if sorted_from != sorted_to {
+        return None;
+    }
+    let mut moves = Vec::new();
+    for (target, song) in to.iter().enumerate() {
+        if pending[target] == *song {
+            continue;
+        }
+        let at = pending[target..]
+            .iter()
+            .position(|id| id == song)
+            .map(|offset| offset + target)?;
+        pending.remove(at);
+        pending.insert(target, *song);
+        moves.push((at, target));
+    }
+    Some(moves)
+}
+
 /// Smart shuffle: drops songs the listener skipped recently or played minutes
 /// ago, so a reshuffle does not repeat the last hour. Falls back to the full
 /// set when everything is filtered out.
@@ -269,6 +302,20 @@ pub fn remember_played(db: &Database, queue_id: &str, song_id: i64) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reorder_moves_turn_one_order_into_another() {
+        assert_eq!(reorder_moves(&[1, 2, 3], &[1, 2, 3]), Some(vec![]));
+        assert_eq!(reorder_moves(&[1, 2, 3], &[3, 1, 2]), Some(vec![(2, 0)]));
+        assert_eq!(
+            reorder_moves(&[1, 2, 3], &[2, 3, 1]),
+            Some(vec![(1, 0), (2, 1)])
+        );
+        assert_eq!(reorder_moves(&[1, 2], &[1, 2, 3]), None);
+        assert_eq!(reorder_moves(&[1, 2], &[1, 3]), None);
+        // A song queued twice is the same set of entries, so it still moves.
+        assert_eq!(reorder_moves(&[1, 1, 2], &[2, 1, 1]), Some(vec![(2, 0)]));
+    }
 
     fn entry(id: i64) -> QueueEntry {
         QueueEntry {

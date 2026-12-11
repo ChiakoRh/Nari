@@ -5,6 +5,18 @@
 use super::*;
 
 pub fn page(ui: &mut Ui, state: &mut State) {
+    section(ui, "Player bar", icons::MUSIC, |ui| {
+        if switch_option(
+            ui,
+            3,
+            "Show remaining time",
+            "The seek row counts down; turn it off to show the track length.",
+            &mut state.settings.show_remaining_time,
+        ) {
+            state.save_settings();
+        }
+    });
+
     section(ui, "Audio", icons::VOLUME_2, |ui| {
         let mut volume = state.volume as f32;
         if slider_option(

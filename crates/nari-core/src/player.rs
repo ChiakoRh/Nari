@@ -161,6 +161,14 @@ impl Player {
         Ok(())
     }
 
+    /// Moves one entry of mpv's own playlist. Unlike a reload this keeps the
+    /// playing track playing, which is what a shuffle toggle has to do.
+    pub fn move_playlist_entry(&self, from: usize, to: usize) -> Result<()> {
+        let from = from.to_string();
+        let to = to.to_string();
+        Ok(self.mpv.command("playlist-move", &[&from, &to])?)
+    }
+
     /// Jump to a queue entry without reloading the queue, so gapless and the
     /// rest of the list survive.
     pub fn play_index(&self, index: usize) -> Result<()> {

@@ -70,7 +70,7 @@ fn is_placeholder_picture(url: &str) -> bool {
 
 /// Tag rows for compilations, untagged files and folders are not people.
 /// Searching Deezer for them returns a stranger who happens to carry the name.
-fn is_person(name: &str) -> bool {
+pub fn is_person(name: &str) -> bool {
     const NOT_A_PERSON: [&str; 6] = [
         "",
         "unknown",

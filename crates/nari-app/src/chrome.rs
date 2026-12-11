@@ -260,16 +260,7 @@ pub(crate) fn player_bar(ui: &mut Ui, state: &mut State) {
                                 state.next();
                             }
                             let repeat = state.repeat;
-                            if ui.icon_button(
-                                icons::REPEAT,
-                                ButtonOpts::new()
-                                    .selected(repeat != nari_core::queue::RepeatMode::Off)
-                                    .tooltip(match repeat {
-                                        nari_core::queue::RepeatMode::Off => "Repeat off",
-                                        nari_core::queue::RepeatMode::All => "Repeat all",
-                                        nari_core::queue::RepeatMode::One => "Repeat one",
-                                    }),
-                            ) {
+                            if widgets::repeat_button(ui, repeat) {
                                 state.repeat = match state.repeat {
                                     nari_core::queue::RepeatMode::Off => {
                                         nari_core::queue::RepeatMode::All
@@ -323,7 +314,15 @@ pub(crate) fn player_bar(ui: &mut Ui, state: &mut State) {
                                 state.seek_preview = None;
                             }
                         }
-                        ui.muted(&clock(state.duration));
+                        // Nora prints what is left by default; the setting
+                        // swaps it back to the track length.
+                        let label = if state.settings.show_remaining_time {
+                            let left = (state.duration - state.position).max(0.0);
+                            format!("-{}", clock(left))
+                        } else {
+                            clock(state.duration)
+                        };
+                        ui.muted(&label);
                     });
                 },
             );

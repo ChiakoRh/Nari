@@ -22,6 +22,35 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             },
         );
         divider(ui);
+        // CUI ships eight accents; the seven coloured ones are the built-in
+        // themes, and the dynamic palette still wins on top of them.
+        let names: Vec<&str> = std::iter::once("Off")
+            .chain(ryuko::Accent::ALL[1..].iter().map(|accent| accent.name()))
+            .collect();
+        let mut accent_index = state
+            .settings
+            .accent
+            .as_deref()
+            .and_then(theme::parse_accent)
+            .map(|accent| accent as i32)
+            .unwrap_or(0);
+        if select_option(
+            ui,
+            "accent-choice",
+            "Accent",
+            "A fixed colour theme; the dynamic theme replaces it while it is on.",
+            &names,
+            &mut accent_index,
+        ) {
+            state.settings.accent = if accent_index == 0 {
+                None
+            } else {
+                Some(ryuko::Accent::ALL[accent_index as usize].name().to_string())
+            };
+            state.save_settings();
+            state.accent_applied = None;
+        }
+        divider(ui);
         if switch_option(
             ui,
             0,

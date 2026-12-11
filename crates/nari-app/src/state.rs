@@ -529,6 +529,10 @@ pub struct State {
     pub tray: std::sync::mpsc::Receiver<crate::tray::TrayCommand>,
     pub discord: crate::discord::Discord,
     pub queue: Queue,
+    /// Song ids in the order mpv's own playlist holds them. Kept so a
+    /// reshuffle can be sent as moves instead of a reload, which would start
+    /// the playing track again from zero.
+    pub mpv_order: Vec<i64>,
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
@@ -711,6 +715,7 @@ impl Default for State {
             tray: crate::tray::spawn(),
             discord: crate::discord::Discord::start(),
             queue: Queue::new(),
+            mpv_order: Vec::new(),
             playing: false,
             position: 0.0,
             duration: 0.0,
