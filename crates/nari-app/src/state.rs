@@ -751,20 +751,15 @@ impl Default for State {
     }
 }
 
-mod nav;
-mod playback;
 mod library;
 mod lyrics;
 mod metadata;
-mod update;
+mod nav;
+mod playback;
 mod prefs;
+mod update;
 
 impl State {
-
-
-
-
-
     pub fn toast(&mut self, text: impl Into<String>) {
         let text = text.into();
         // A message that ends in an ellipsis is a progress line, not news; the
@@ -787,67 +782,6 @@ impl State {
             self.toasts.remove(0);
         }
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 }
 
 #[cfg(test)]

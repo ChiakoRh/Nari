@@ -12,6 +12,25 @@ use crate::pages::frame;
 use crate::state::{Page, State};
 use crate::widgets::{album_tile, artist_tile, count_label, cover, row_menu, shorten};
 
+/// Card width on the rails, and the gap between two cards.
+const TILE: f32 = 168.0;
+const TILE_GAP: f32 = 14.0;
+/// Five cards fit the content width at the default window size. A row does not
+/// wrap on its own, so the count is chosen here instead of measured per frame.
+const TILE_COLUMNS: usize = 5;
+
+/// Draws cards in rows of `TILE_COLUMNS`. Both the album rail and the artist
+/// rail are the same shape; only the card differs.
+fn rail<T>(ui: &mut Ui, items: &[T], mut card: impl FnMut(&mut Ui, &T)) {
+    for chunk in items.chunks(TILE_COLUMNS) {
+        ui.row(BoxOpts::new().gap(TILE_GAP), |ui| {
+            for item in chunk {
+                card(ui, item);
+            }
+        });
+    }
+}
+
 fn special_card(
     ui: &mut Ui,
     state: &mut State,
@@ -323,21 +342,13 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                         state.navigate(Page::Albums);
                     }
                 });
-                for chunk in albums.chunks(5) {
-                    ui.row(BoxOpts::new().gap(14.0), |ui| {
-                        for album in chunk {
-                            album_tile(ui, state, album, 168.0);
-                        }
-                    });
-                }
+                rail(ui, &albums, |ui, album| album_tile(ui, state, album, TILE));
             }
 
             if !artists.is_empty() {
                 ui.heading("Artists", 2);
-                ui.row(BoxOpts::new().gap(14.0), |ui| {
-                    for artist in &artists {
-                        artist_tile(ui, state, artist, 168.0);
-                    }
+                rail(ui, &artists, |ui, artist| {
+                    artist_tile(ui, state, artist, TILE)
                 });
             }
         });

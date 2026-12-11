@@ -5,9 +5,15 @@
 use super::*;
 
 impl State {
-    pub fn save_settings(&self) {
-        if let Some(db) = &self.db {
-            let _ = self.settings.save(db);
+    /// A settings write the interface has already drawn must not fail in
+    /// silence: the next launch would come back with the old values.
+    pub fn save_settings(&mut self) {
+        let Some(db) = &self.db else {
+            return;
+        };
+        let result = self.settings.save(db);
+        if let Err(error) = result {
+            self.toast(format!("Could not save the settings: {error}"));
         }
     }
 

@@ -165,7 +165,7 @@ impl State {
         }
     }
 
-/* MISSING fade */
+    /* MISSING fade */
 
     pub fn next(&mut self) {
         let Some(index) = self.queue.next_index() else {

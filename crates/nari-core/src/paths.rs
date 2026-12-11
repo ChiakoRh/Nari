@@ -29,33 +29,20 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// Hand a folder to the platform's own file browser. Each system names its
-/// opener differently, and none of them exists everywhere.
+/// opener differently; `cfg!` keeps this to one call because all three names
+/// compile everywhere and only the one that exists is ever spawned.
 pub fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
-    #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut command = std::process::Command::new("explorer");
-        command.arg(path);
-        command
+    let opener = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
     };
-    #[cfg(target_os = "macos")]
-    let mut command = {
-        let mut command = std::process::Command::new("open");
-        command.arg(path);
-        command
-    };
-    #[cfg(target_os = "linux")]
-    let mut command = {
-        let mut command = std::process::Command::new("xdg-open");
-        command.arg(path);
-        command
-    };
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    let mut command = {
-        let mut command = std::process::Command::new("true");
-        command.arg(path);
-        command
-    };
-    command.spawn().map(|_| ())
+    std::process::Command::new(opener)
+        .arg(path)
+        .spawn()
+        .map(|_| ())
 }
 
 pub fn database_path() -> PathBuf {
