@@ -7,7 +7,8 @@
 use std::path::Path;
 
 use ryuko::{
-    icons, BoxOpts, ButtonOpts, ButtonVariant, DialogOpts, ImageOpts, ScrollOpts, Size, Ui,
+    icons, BoxOpts, ButtonOpts, ButtonVariant, DialogOpts, FilePickerOpts, ImageOpts, InputOpts,
+    ScrollOpts, Size, Ui,
 };
 
 use crate::state::{Page, State};
@@ -173,6 +174,7 @@ fn photo_picker(ui: &mut Ui, state: &mut State) {
     let mut open = true;
     let mut dismissed = false;
     let mut chosen: Option<usize> = None;
+    let mut use_link = false;
     ui.dialog(
         "Choose an artist photo",
         &mut open,
@@ -225,7 +227,20 @@ fn photo_picker(ui: &mut Ui, state: &mut State) {
                     },
                 );
             }
+            // Some artists have no photo in any free source, so the listener
+            // can bring one: pasted from a shop page, or already on disk.
+            ui.input(
+                "photo-link",
+                &mut pick.link,
+                InputOpts::new().placeholder("…or paste an image link"),
+            );
             ui.dialog_footer(|ui| {
+                if ui.button("Use link", ButtonOpts::new()) {
+                    use_link = true;
+                }
+                if ui.button("Choose a file…", ButtonOpts::new()) {
+                    pick.choosing = true;
+                }
                 if ui.button("Cancel", ButtonOpts::new()) {
                     dismissed = true;
                 }
@@ -233,12 +248,27 @@ fn photo_picker(ui: &mut Ui, state: &mut State) {
         },
     );
 
+    if let Some(path) = ui.file_picker(
+        "photo-file",
+        &mut pick.choosing,
+        FilePickerOpts::new()
+            .title("Choose an artist photo")
+            .filter("*.jpg;*.jpeg;*.png;*.webp;*.gif;*.bmp"),
+    ) {
+        state.apply_photo_file(pick.artist_id, Path::new(&path));
+        return;
+    }
+
+    let link = pick.link.as_str().trim().to_string();
     match chosen {
         Some(index) => {
             if let Some(tile) = pick.tiles.get(index) {
                 let url = tile.url.clone();
                 state.apply_photo(pick.artist_id, &url);
             }
+        }
+        None if use_link && link.starts_with("http") => {
+            state.apply_photo(pick.artist_id, &link);
         }
         None if open && !dismissed => state.photo_pick = Some(pick),
         None => {}

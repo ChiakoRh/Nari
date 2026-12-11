@@ -24,6 +24,11 @@ pub struct Aids {
     metadata: bool,
     merge: bool,
     photo: bool,
+    /// A file the demo run applies to the artist page, to check the manual
+    /// photo path without driving a file dialog.
+    photo_file: Option<String>,
+    /// A direct image link the demo applies, to check the pasted-link path.
+    photo_url: Option<String>,
     page: Option<Page>,
     play: bool,
     song: Option<i64>,
@@ -54,6 +59,8 @@ impl Aids {
             metadata: std::env::var_os("NARI_METADATA").is_some(),
             merge: std::env::var_os("NARI_MERGE").is_some(),
             photo: std::env::var_os("NARI_PHOTO").is_some(),
+            photo_file: std::env::var("NARI_PHOTO_FILE").ok(),
+            photo_url: std::env::var("NARI_PHOTO_URL").ok(),
             page: std::env::var("NARI_PAGE")
                 .ok()
                 .and_then(|name| parse_page(&name)),
@@ -146,6 +153,16 @@ pub fn after_lyrics(ui: &mut Ui, state: &mut State) {
                 let name = artist.name.clone();
                 state.open_photo_picker(id, &name);
             }
+        }
+    }
+    if let Some(url) = aids.photo_url.as_ref().filter(|_| state.frame == 8) {
+        if let Page::ArtistInfo(id) = state.page {
+            state.apply_photo(id, url);
+        }
+    }
+    if let Some(path) = aids.photo_file.as_ref().filter(|_| state.frame == 8) {
+        if let Page::ArtistInfo(id) = state.page {
+            state.apply_photo_file(id, std::path::Path::new(path));
         }
     }
     if aids.timing {

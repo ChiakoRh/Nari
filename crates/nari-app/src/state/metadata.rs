@@ -150,6 +150,8 @@ impl State {
             name: name.to_string(),
             loading: true,
             tiles: Vec::new(),
+            link: ryuko::TextBuffer::default(),
+            choosing: false,
         });
         let (tx, rx) = std::sync::mpsc::channel();
         self.photo_rx = Some(rx);
@@ -185,7 +187,25 @@ impl State {
             })();
             match result {
                 Ok(true) => "Artist photo updated".to_string(),
-                Ok(false) => "That photo could not be downloaded".to_string(),
+                Ok(false) => "That photo could not be downloaded or read".to_string(),
+                Err(error) => format!("Artist photo failed: {error}"),
+            }
+        });
+        self.photo_pick = None;
+    }
+
+    /// Replaces the artist's picture with an image file the listener picked.
+    pub fn apply_photo_file(&mut self, artist_id: i64, path: &std::path::Path) {
+        self.artist_covers.remove(&artist_id);
+        let path = path.to_path_buf();
+        self.spawn_job("Choosing artist photo", move || {
+            let result = (|| -> nari_core::Result<bool> {
+                let db = Database::open()?;
+                nari_core::artist_info::apply_artist_photo_file(&db, artist_id, &path)
+            })();
+            match result {
+                Ok(true) => "Artist photo updated".to_string(),
+                Ok(false) => "That file is not an image Nari can read".to_string(),
                 Err(error) => format!("Artist photo failed: {error}"),
             }
         });

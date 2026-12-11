@@ -6,7 +6,7 @@
 //! artists come from Last.fm, which does need one; without a key that half is
 //! skipped and the artwork is still fetched.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -55,16 +55,18 @@ fn names_match(a: &str, b: &str) -> bool {
     names_match_clean(a) == names_match_clean(b)
 }
 
-/// Deezer answers with a grey silhouette served from a URL whose hash segment
-/// is empty (`/images/artist//1000x1000-...jpg`) when it has no photo of the
-/// artist. Only the empty-hash shape is a placeholder; every real picture
-/// carries a hash there.
+/// Deezer answers with a grey silhouette when it has no photo of the artist,
+/// under a URL whose hash segment is either empty (`/images/artist//1000x1000`)
+/// or the MD5 of the empty string. Every real picture carries another hash.
 fn is_placeholder_picture(url: &str) -> bool {
+    /// MD5 of the empty string, which is what Deezer puts in the hash slot of
+    /// the silhouette it serves for artists it has no photo of.
+    const EMPTY_HASH: &str = "d41d8cd98f00b204e9800998ecf8427e";
     let mut segments = url.split('/');
     segments
         .find(|segment| *segment == "artist")
         .and_then(|_| segments.next())
-        .map_or(true, str::is_empty)
+        .map_or(true, |hash| hash.is_empty() || hash == EMPTY_HASH)
 }
 
 /// Tag rows for compilations, untagged files and folders are not people.
@@ -230,10 +232,23 @@ pub fn artist_photo_candidates(name: &str) -> Result<Vec<PhotoCandidate>> {
 pub fn save_photo_preview(artist_id: i64, index: usize, bytes: &[u8]) -> Option<PathBuf> {
     let decoded = image::load_from_memory(bytes).ok()?;
     let thumb = decoded.resize_to_fill(160, 160, image::imageops::FilterType::Lanczos3);
-    crate::paths::ensure_dirs().ok()?;
-    let path = crate::paths::cover_cache_dir().join(format!("artist-{artist_id}-pick-{index}.jpg"));
+    let dir = picks_dir()?;
+    let path = dir.join(preview_name(artist_id, index));
     thumb.save(&path).ok()?;
     Some(path)
+}
+
+/// Picker thumbnails live apart from the artist pictures so they can be swept
+/// without touching a real photo.
+fn picks_dir() -> Option<PathBuf> {
+    crate::paths::ensure_dirs().ok()?;
+    let dir = crate::paths::cover_cache_dir().join("picks");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+fn preview_name(artist_id: i64, index: usize) -> String {
+    format!("artist-{artist_id}-pick-{index}.jpg")
 }
 
 /// Downloads each candidate and writes a picker thumbnail for it. One client
@@ -246,6 +261,18 @@ pub fn photo_previews(
     let Ok(client) = http::client() else {
         return Vec::new();
     };
+    // The previous open left one tile per candidate it got that time; a shorter
+    // answer now would otherwise keep showing the leftovers.
+    if let Some(dir) = picks_dir() {
+        let prefix = format!("artist-{artist_id}-pick-");
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
     candidates
         .into_iter()
         .enumerate()
@@ -265,7 +292,20 @@ pub fn apply_artist_photo(db: &Database, artist_id: i64, url: &str) -> Result<bo
     let Some(bytes) = download(&client, url) else {
         return Ok(false);
     };
-    let Some(decoded) = image::load_from_memory(&bytes).ok() else {
+    apply_photo_bytes(db, artist_id, &bytes)
+}
+
+/// The same, for a picture the listener already has on disk. A file that is not
+/// an image the decoder accepts leaves the artist untouched.
+pub fn apply_artist_photo_file(db: &Database, artist_id: i64, source: &Path) -> Result<bool> {
+    let Ok(bytes) = std::fs::read(source) else {
+        return Ok(false);
+    };
+    apply_photo_bytes(db, artist_id, &bytes)
+}
+
+fn apply_photo_bytes(db: &Database, artist_id: i64, bytes: &[u8]) -> Result<bool> {
+    let Some(decoded) = image::load_from_memory(bytes).ok() else {
         return Ok(false);
     };
     let thumb = decoded.resize_to_fill(320, 320, image::imageops::FilterType::Lanczos3);
@@ -606,6 +646,10 @@ mod tests {
         // The shape Deezer serves for an artist it has no photo of.
         assert!(is_placeholder_picture(
             "https://cdn-images.dzcdn.net/images/artist//1000x1000-000000-80-0-0.jpg"
+        ));
+        // Ano's real row: a hash is present, but it is the MD5 of nothing.
+        assert!(is_placeholder_picture(
+            "https://cdn-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/1000x1000-000000-80-0-0.jpg"
         ));
         assert!(!is_placeholder_picture(
             "https://cdn-images.dzcdn.net/images/artist/38a1a9152acf988028d10d989701a83c/1000x1000-000000-80-0-0.jpg"

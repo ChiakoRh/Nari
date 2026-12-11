@@ -354,6 +354,9 @@ pub struct PhotoPick {
     pub name: String,
     pub loading: bool,
     pub tiles: Vec<PhotoTile>,
+    /// A link the listener pasted, for a photo no source has.
+    pub link: ryuko::TextBuffer,
+    pub choosing: bool,
 }
 
 /// Text fields for the tag editor, seeded from the song when the page opens.

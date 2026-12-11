@@ -30,7 +30,9 @@ serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 lofty = "0.21"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# WebP because Amazon's image CDN serves it under a .jpg name; GIF and BMP
+# because they cost nothing and a folder of old pictures is full of them.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 walkdir = "2"
 winreg = "0.55"
 reqwest = { version = "0.12", features = ["blocking", "json"] }
