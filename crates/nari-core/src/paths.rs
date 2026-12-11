@@ -28,6 +28,36 @@ pub fn data_dir() -> PathBuf {
     base.join("Nari")
 }
 
+/// Hand a folder to the platform's own file browser. Each system names its
+/// opener differently, and none of them exists everywhere.
+pub fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(path);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(path);
+        command
+    };
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(path);
+        command
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    let mut command = {
+        let mut command = std::process::Command::new("true");
+        command.arg(path);
+        command
+    };
+    command.spawn().map(|_| ())
+}
+
 pub fn database_path() -> PathBuf {
     data_dir().join("nari.db")
 }

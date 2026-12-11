@@ -12,6 +12,7 @@ pub struct ProxySettings {
     pub bypass: Vec<String>,
 }
 
+#[cfg(windows)]
 fn registry_proxy() -> Option<ProxySettings> {
     use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
@@ -43,6 +44,11 @@ fn registry_proxy() -> Option<ProxySettings> {
         .collect();
 
     Some(ProxySettings { address, bypass })
+}
+
+#[cfg(not(windows))]
+fn registry_proxy() -> Option<ProxySettings> {
+    None
 }
 
 pub fn resolve_proxy() -> Option<ProxySettings> {

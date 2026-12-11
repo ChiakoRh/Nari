@@ -26,13 +26,24 @@ impl Database {
              PRAGMA busy_timeout = 5000;",
         )?;
         conn.execute_batch(include_str!("db/schema.sql"))?;
-        let _ = conn.execute("ALTER TABLE songs ADD COLUMN cover_path TEXT", []);
-        let _ = conn.execute("ALTER TABLE songs ADD COLUMN accent TEXT", []);
-        let _ = conn.execute("ALTER TABLE artists ADD COLUMN image_path TEXT", []);
-        let _ = conn.execute("ALTER TABLE artists ADD COLUMN bio TEXT", []);
-        let _ = conn.execute("ALTER TABLE artists ADD COLUMN similar TEXT", []);
-        let _ = conn.execute("ALTER TABLE playlists ADD COLUMN cover_path TEXT", []);
+        add_column(&conn, "ALTER TABLE songs ADD COLUMN cover_path TEXT")?;
+        add_column(&conn, "ALTER TABLE songs ADD COLUMN accent TEXT")?;
+        add_column(&conn, "ALTER TABLE artists ADD COLUMN image_path TEXT")?;
+        add_column(&conn, "ALTER TABLE artists ADD COLUMN bio TEXT")?;
+        add_column(&conn, "ALTER TABLE artists ADD COLUMN similar TEXT")?;
+        add_column(&conn, "ALTER TABLE playlists ADD COLUMN cover_path TEXT")?;
         Ok(Self { conn })
+    }
+}
+
+/// Runs an `ALTER TABLE ... ADD COLUMN` that an older database may already
+/// have. Only the duplicate-column error is expected; a locked file or a bad
+/// disk is a real failure and must not be swallowed.
+fn add_column(conn: &Connection, sql: &str) -> Result<()> {
+    match conn.execute(sql, []) {
+        Ok(_) => Ok(()),
+        Err(error) if error.to_string().contains("duplicate column name") => Ok(()),
+        Err(error) => Err(error.into()),
     }
 }
 

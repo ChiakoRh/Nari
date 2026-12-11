@@ -131,8 +131,15 @@ impl Queue {
         }
         let entry = self.entries.remove(from);
         self.entries.insert(to, entry);
+        // Reordering above the playing row shifts it down by one, and moving a
+        // row up past it shifts it up; without this the position stays on the
+        // old index and the queue plays the wrong track next.
         if self.position == from {
             self.position = to;
+        } else if from < self.position && to >= self.position {
+            self.position -= 1;
+        } else if from > self.position && to <= self.position {
+            self.position += 1;
         }
     }
 
@@ -306,6 +313,18 @@ mod tests {
         queue.load(vec![entry(1), entry(2), entry(3)], 2);
         queue.remove(0);
         assert_eq!(queue.current().unwrap().song_id, 3);
+    }
+
+    #[test]
+    fn moving_a_row_across_the_cursor_keeps_the_same_song() {
+        let mut queue = Queue::new();
+        queue.load(vec![entry(1), entry(2), entry(3)], 1);
+        // Drag the first row below the playing one.
+        queue.move_entry(0, 2);
+        assert_eq!(queue.current().unwrap().song_id, 2);
+        // And drag a later row above it.
+        queue.move_entry(2, 0);
+        assert_eq!(queue.current().unwrap().song_id, 2);
     }
 
     #[test]

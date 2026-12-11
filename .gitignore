@@ -27,6 +27,9 @@
 Thumbs.db
 .DS_Store
 
+# Working screenshots from a session, not the ones the README uses
+/screenshots/todo/
+
 # Local agent notes, kept on disk but not published
 /AGENTS.md
 /DESIGN.md

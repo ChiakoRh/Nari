@@ -256,7 +256,9 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             }
         }
     }
-    let albums: Vec<Album> = state.library.albums.iter().take(5).cloned().collect();
+    // Ten albums fill two rows of five at the usual window width; the rail
+    // used to stop at five and the rest of the collection stayed hidden.
+    let albums: Vec<Album> = state.library.albums.iter().take(10).cloned().collect();
     let artists = state
         .library
         .artists
@@ -314,12 +316,20 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             }
 
             if !albums.is_empty() {
-                ui.heading("Recently added", 2);
-                ui.row(BoxOpts::new().gap(14.0), |ui| {
-                    for album in &albums {
-                        album_tile(ui, state, album, 168.0);
+                ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                    ui.heading("Recently added", 2);
+                    ui.spacer();
+                    if ui.button("See all", ButtonOpts::new().variant(ButtonVariant::Ghost)) {
+                        state.navigate(Page::Albums);
                     }
                 });
+                for chunk in albums.chunks(5) {
+                    ui.row(BoxOpts::new().gap(14.0), |ui| {
+                        for album in chunk {
+                            album_tile(ui, state, album, 168.0);
+                        }
+                    });
+                }
             }
 
             if !artists.is_empty() {

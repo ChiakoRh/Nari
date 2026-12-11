@@ -44,8 +44,6 @@ debug = "line-tables-only"
 # per cover instead of milliseconds.
 [profile.dev.package.image]
 opt-level = 3
-[profile.dev.package.jpeg-decoder]
-opt-level = 3
 [profile.dev.package.zune-jpeg]
 opt-level = 3
 [profile.dev.package.png]

@@ -72,10 +72,24 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             .song(entries[position.min(entries.len() - 1)].song_id)
             .cloned();
         let info_cover = info_song.as_ref().and_then(|song| state.cover(song));
+        // The header used to name the album only, so the queue never showed
+        // which track was playing; the album and the artists go on the line
+        // under it.
         let info_title = info_song
             .as_ref()
-            .and_then(|song| song.album.clone())
+            .map(|song| song.title.clone())
             .unwrap_or_else(|| "Play queue".to_string());
+        let info_under = info_song
+            .as_ref()
+            .map(|song| {
+                let artists = song.artists.join(", ");
+                match &song.album {
+                    Some(album) if !artists.is_empty() => format!("{artists} · {album}"),
+                    Some(album) => album.clone(),
+                    None => artists,
+                }
+            })
+            .unwrap_or_default();
 
         ui.row(
             BoxOpts::new().width(Size::Fill).gap(14.0).pad_xy(0.0, 6.0),
@@ -84,7 +98,10 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                 ui.column(BoxOpts::new().gap(1.0), |ui| {
                     ui.muted("QUEUE");
                     ui.heading(&shorten(&info_title, 50), 2);
-                    ui.secondary(&subtitle);
+                    if !info_under.is_empty() {
+                        ui.secondary(&shorten(&info_under, 60));
+                    }
+                    ui.muted(&subtitle);
                 });
             },
         );

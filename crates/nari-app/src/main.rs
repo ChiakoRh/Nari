@@ -927,17 +927,33 @@ fn main() {
         log::info!("another Nari is running, exiting");
         return;
     }
+    // The two command-line actions report a failure as a message and a non-zero
+    // exit, not a panic: a script that calls them reads the exit code.
     if args.len() > 1 && args[1] == "--register" {
-        nari_core::associate::register().expect("register the file types");
-        println!("registered");
-        return;
+        match nari_core::associate::register() {
+            Ok(()) => {
+                println!("registered");
+                return;
+            }
+            Err(error) => {
+                eprintln!("could not register the file types: {error}");
+                std::process::exit(1);
+            }
+        }
     }
     if args.len() > 2 && args[1] == "--scan" {
-        let db = Database::open().expect("open database");
-        let summary = scan::scan_folder(&db, Path::new(&args[2]), DEFAULT_MUSIC_EXTENSIONS)
-            .expect("scan folder");
-        println!("{summary:?}");
-        return;
+        let run = Database::open()
+            .and_then(|db| scan::scan_folder(&db, Path::new(&args[2]), DEFAULT_MUSIC_EXTENSIONS));
+        match run {
+            Ok(summary) => {
+                println!("{summary:?}");
+                return;
+            }
+            Err(error) => {
+                eprintln!("scan failed: {error}");
+                std::process::exit(1);
+            }
+        }
     }
 
     // A staged backup has to land before anything opens the database.

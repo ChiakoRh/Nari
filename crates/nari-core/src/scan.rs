@@ -18,17 +18,34 @@ pub struct ScanSummary {
     pub removed: u64,
 }
 
+/// Byte offset of `marker` in `text`, matched without regard to case. The
+/// offsets come from `text` itself, so a character whose lowercase form has a
+/// different byte length (`İ`, `ẞ`) cannot land a slice in the middle.
+fn find_marker(text: &str, marker: &str) -> Vec<usize> {
+    let hay: Vec<(usize, char)> = text.char_indices().collect();
+    let needle: Vec<char> = marker.chars().collect();
+    let mut hits = Vec::new();
+    if needle.is_empty() || hay.len() < needle.len() {
+        return hits;
+    }
+    for start in 0..=hay.len() - needle.len() {
+        let matches = needle.iter().enumerate().all(|(step, wanted)| {
+            let lower: Vec<char> = hay[start + step].1.to_lowercase().collect();
+            lower.len() == 1 && lower[0] == *wanted
+        });
+        if matches {
+            hits.push(hay[start].0);
+        }
+    }
+    hits
+}
 /// The artist named in a title like `Song feat. Someone` or
 /// `Song (ft. Someone)`. The marker has to stand as its own word, so `Defeat`
 /// stays part of the title.
 pub fn featuring_artist(title: &str) -> Option<String> {
-    let lowered = title.to_lowercase();
     for marker in ["featuring", "feat.", "ft."] {
-        let mut from = 0;
-        while let Some(found) = lowered[from..].find(marker) {
-            let at = from + found;
-            from = at + marker.len();
-            let before = lowered[..at].chars().next_back();
+        for at in find_marker(title, marker) {
+            let before = title[..at].chars().next_back();
             let word_start = matches!(before, None | Some(' ' | '(' | '[' | '-'));
             if !word_start {
                 continue;
@@ -730,6 +747,12 @@ mod tests {
             Some("ちゅーたん（CV：早見沙織）")
         );
         assert_eq!(featuring_artist("Defeat"), None);
+        // A character whose lowercase form is longer used to shift every
+        // offset after it; the search works on the original bytes now.
+        assert_eq!(
+            featuring_artist("İstanbul feat. Someone").as_deref(),
+            Some("Someone")
+        );
     }
 
     #[test]

@@ -756,8 +756,7 @@ fn storage(ui: &mut Ui, state: &mut State) {
                     state.import_picker = true;
                 }
                 if ui.button("Open folder", ButtonOpts::new().icon(icons::FOLDER_OPEN)) {
-                    // Explorer is the platform's own browser; no shell crate for one call.
-                    let _ = std::process::Command::new("explorer").arg(&folder).spawn();
+                    let _ = nari_core::paths::open_folder(&folder);
                 }
                 ui.spacer();
             },

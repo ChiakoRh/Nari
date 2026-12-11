@@ -20,7 +20,11 @@ rusqlite = { workspace = true }
 lofty = { workspace = true }
 image = { workspace = true }
 walkdir = { workspace = true }
-winreg = { workspace = true }
 reqwest = { workspace = true }
 libmpv2 = { workspace = true }
 notify = "8"
+
+# winreg reads the Windows proxy registry settings; other platforms have no
+# equivalent, so it must not even be a dependency there.
+[target.'cfg(windows)'.dependencies]
+winreg = { workspace = true }

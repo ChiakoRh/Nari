@@ -511,7 +511,10 @@ pub struct State {
     pub smart_op: i32,
     pub smart_rules: Vec<nari_core::smart::Rule>,
     pub smart_dialog: bool,
-    pub job_rx: Option<std::sync::mpsc::Receiver<String>>,
+    /// One channel per running slow task. Several can overlap (a watcher
+    /// rescan while an artwork fetch is running), and a single slot dropped
+    /// the first result on the floor.
+    pub job_rxs: Vec<std::sync::mpsc::Receiver<String>>,
     pub export_picker: bool,
     pub import_picker: bool,
     pub song_grid: GridState,
@@ -615,8 +618,6 @@ pub struct State {
     watch_roots: Vec<String>,
     /// Changed paths waiting for a free job slot.
     watch_pending: Vec<std::path::PathBuf>,
-    /// A job that only reports itself when it changed something.
-    job_quiet: bool,
     /// Checked rows of the song grid, in the list's order.
     pub selection: Vec<i64>,
     /// The list the selection belongs to; a different list drops it.
@@ -680,7 +681,7 @@ impl Default for State {
             smart_op: 0,
             smart_rules: Vec::new(),
             smart_dialog: false,
-            job_rx: None,
+            job_rxs: Vec::new(),
             export_picker: false,
             import_picker: false,
             song_grid: GridState::new(0),
@@ -724,7 +725,6 @@ impl Default for State {
             watch: None,
             watch_roots: Vec::new(),
             watch_pending: Vec::new(),
-            job_quiet: false,
             selection: Vec::new(),
             selection_ids: Vec::new(),
             row_grid: GridState::new(0),
@@ -1744,9 +1744,9 @@ impl State {
         while let Some(batch) = watch.take_changes() {
             self.watch_pending.extend(batch);
         }
-        // A job slot is a single channel, and a user's own scan or export
-        // matters more; the batch waits for it.
-        if self.watch_pending.is_empty() || self.job_rx.is_some() {
+        // A user's own scan or export matters more than the watcher's, so a
+        // batch waits while a job is in flight.
+        if self.watch_pending.is_empty() || !self.job_rxs.is_empty() {
             return;
         }
         let pending = std::mem::take(&mut self.watch_pending);
@@ -1808,19 +1808,18 @@ impl State {
     /// say. Used by the folder watcher, which fires on its own schedule.
     pub fn spawn_quiet_job(&mut self, task: impl FnOnce() -> String + Send + 'static) {
         let (tx, rx) = std::sync::mpsc::channel();
-        self.job_rx = Some(rx);
-        self.job_quiet = true;
+        self.job_rxs.push(rx);
         std::thread::spawn(move || {
             let _ = tx.send(task());
         });
     }
+
     /// Runs a slow task off the UI thread and reports it when it finishes.
     /// The task gets its own database connection because a rusqlite handle
     /// cannot be shared across threads.
     pub fn spawn_job(&mut self, name: &str, task: impl FnOnce() -> String + Send + 'static) {
         let (tx, rx) = std::sync::mpsc::channel();
-        self.job_rx = Some(rx);
-        self.job_quiet = false;
+        self.job_rxs.push(rx);
         self.toast(format!("{name}…"));
         std::thread::spawn(move || {
             let _ = tx.send(task());
@@ -1913,24 +1912,26 @@ impl State {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.lyrics_rx = None,
             }
         }
-        let Some(rx) = &self.job_rx else {
-            return;
-        };
-        match rx.try_recv() {
+        let mut messages: Vec<String> = Vec::new();
+        self.job_rxs.retain_mut(|rx| match rx.try_recv() {
             Ok(message) => {
-                self.job_rx = None;
-                if !self.job_quiet || !message.is_empty() {
-                    self.toast(message);
-                }
-                self.job_quiet = false;
-                self.reload(ui);
+                messages.push(message);
+                false
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.job_rx = None;
-                self.job_quiet = false;
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+        });
+        if messages.is_empty() {
+            return;
+        }
+        // A quiet job sends an empty string when it changed nothing; the toast
+        // is skipped but the reload still happens.
+        for message in messages {
+            if !message.is_empty() {
+                self.toast(message);
             }
         }
+        self.reload(ui);
     }
 
     /// Writes the cached cover of a song to `destination`. A name without an
@@ -2224,8 +2225,10 @@ impl State {
         let position_ms = (self.position * 1000.0) as i64;
         match lyrics.active_index(position_ms) {
             Some(index) => {
-                let delta = position_ms - lyrics.lines[index].time_ms;
-                self.nudge_lyric_line(delta);
+                if let Some(line) = lyrics.lines.get(index) {
+                    let delta = position_ms - line.time_ms;
+                    self.nudge_lyric_line(delta);
+                }
             }
             // Before the first line nothing is active, so the first line takes
             // the stamp instead of the edit going nowhere.
