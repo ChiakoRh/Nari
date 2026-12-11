@@ -209,11 +209,18 @@ fn hero_bar(
                         match newest {
                             Some(album) => {
                                 ui.heading(&shorten(&album.title, 40), 1);
-                                ui.secondary(&shorten(&album.artist_names.join(", "), 60));
+                                // The album's own size belongs with its artist;
+                                // beside the library totals it read as a
+                                // duplicate count of the same thing.
+                                ui.secondary(&format!(
+                                    "{} · {}",
+                                    shorten(&album.artist_names.join(", "), 60),
+                                    count_label(album.song_count as usize, "song", "songs")
+                                ));
                                 ui.muted(&format!(
-                                    "{} · {songs} songs, {} albums, {} artists",
-                                    count_label(album.song_count as usize, "song", "songs"),
-                                    state.library.albums.len(),
+                                    "{} · {} · {} artists",
+                                    count_label(songs, "song", "songs"),
+                                    count_label(state.library.albums.len(), "album", "albums"),
                                     state.library.artists.len()
                                 ));
                             }
@@ -291,66 +298,74 @@ pub fn page(ui: &mut Ui, state: &mut State) {
     frame(ui, |ui| {
         // One scroll for the whole page: nested scroll areas steal the wheel and
         // draw several scrollbars.
-        ui.scroll(ScrollOpts::new().height(Size::Fill).gap(16.0), |ui| {
-            hero_bar(ui, state, albums.first(), played.as_deref(), songs);
+        // The edge fade keeps a half drawn card at the bottom reading as
+        // "there is more" instead of as a clipped row.
+        ui.scroll(
+            ScrollOpts::new()
+                .height(Size::Fill)
+                .gap(16.0)
+                .fade_edges(true),
+            |ui| {
+                hero_bar(ui, state, albums.first(), played.as_deref(), songs);
 
-            ui.row(BoxOpts::new().width(Size::Fill).gap(14.0), |ui| {
-                let favorites = state
-                    .library
-                    .songs
-                    .iter()
-                    .filter(|song| song.is_favorite)
-                    .count();
-                special_card(
-                    ui,
-                    state,
-                    Page::Favorites,
-                    icons::HEART,
-                    "Favorites",
-                    &format!("{favorites} songs you loved"),
-                    Color::token(Token::AccentStrong),
-                );
-                let history = state.library.recent.len();
-                special_card(
-                    ui,
-                    state,
-                    Page::History,
-                    icons::HISTORY,
-                    "History",
-                    &format!("{history} recently played"),
-                    Color::token(Token::Accent),
-                );
-            });
+                ui.row(BoxOpts::new().width(Size::Fill).gap(14.0), |ui| {
+                    let favorites = state
+                        .library
+                        .songs
+                        .iter()
+                        .filter(|song| song.is_favorite)
+                        .count();
+                    special_card(
+                        ui,
+                        state,
+                        Page::Favorites,
+                        icons::HEART,
+                        "Favorites",
+                        &format!("{favorites} songs you loved"),
+                        Color::token(Token::AccentStrong),
+                    );
+                    let history = state.library.recent.len();
+                    special_card(
+                        ui,
+                        state,
+                        Page::History,
+                        icons::HISTORY,
+                        "History",
+                        &format!("{history} recently played"),
+                        Color::token(Token::Accent),
+                    );
+                });
 
-            if !picks.is_empty() {
-                ui.heading("Quick picks", 2);
-                let ids: Vec<i64> = picks.iter().map(|song| song.id).collect();
-                for chunk in picks.chunks(2) {
-                    ui.row(BoxOpts::new().width(Size::Fill).gap(12.0), |ui| {
-                        for song in chunk {
-                            quick_row(ui, state, song, &ids);
+                if !picks.is_empty() {
+                    ui.heading("Quick picks", 2);
+                    let ids: Vec<i64> = picks.iter().map(|song| song.id).collect();
+                    for chunk in picks.chunks(2) {
+                        ui.row(BoxOpts::new().width(Size::Fill).gap(12.0), |ui| {
+                            for song in chunk {
+                                quick_row(ui, state, song, &ids);
+                            }
+                        });
+                    }
+                }
+
+                if !albums.is_empty() {
+                    ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                        ui.heading("Recently added", 2);
+                        ui.spacer();
+                        if ui.button("See all", ButtonOpts::new().variant(ButtonVariant::Ghost)) {
+                            state.navigate(Page::Albums);
                         }
                     });
+                    rail(ui, &albums, |ui, album| album_tile(ui, state, album, TILE));
                 }
-            }
 
-            if !albums.is_empty() {
-                ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
-                    ui.heading("Recently added", 2);
-                    ui.spacer();
-                    if ui.button("See all", ButtonOpts::new().variant(ButtonVariant::Ghost)) {
-                        state.navigate(Page::Albums);
-                    }
-                });
-                rail(ui, &albums, |ui, album| album_tile(ui, state, album, TILE));
-            }
-
-            if !artists.is_empty() {
-                ui.heading("Artists", 2);
-                rail(ui, &artists, |ui, artist| {
-                    artist_tile(ui, state, artist, TILE)
-                });
-            }
-        });
+                if !artists.is_empty() {
+                    ui.heading("Artists", 2);
+                    rail(ui, &artists, |ui, artist| {
+                        artist_tile(ui, state, artist, TILE)
+                    });
+                }
+            },
+        );
     });
 }

@@ -100,7 +100,7 @@ pub fn songs(ui: &mut Ui, state: &mut State) {
                 "Add a music folder to fill the library.",
             );
         } else {
-            song_rows(ui, state, &ids, Size::Fill);
+            song_rows(ui, state, &ids, Size::Grow(1.0));
         }
     });
 }
@@ -496,7 +496,7 @@ pub fn favorites(ui: &mut Ui, state: &mut State) {
                 "Press the heart on a song or in the player bar.",
             );
         } else {
-            song_rows(ui, state, &ids, Size::Fill);
+            song_rows(ui, state, &ids, Size::Grow(1.0));
         }
     });
 }
@@ -531,7 +531,7 @@ pub fn history(ui: &mut Ui, state: &mut State) {
                 "Songs you play show up here, newest first.",
             );
         } else {
-            song_rows(ui, state, &ids, Size::Fill);
+            song_rows(ui, state, &ids, Size::Grow(1.0));
         }
     });
 }
