@@ -333,6 +333,29 @@ pub struct Notification {
     pub read: bool,
 }
 
+/// One tile of the "wrong photo?" picker: the source, the artist name that
+/// source answered with, the image URL, a saved preview and its texture once
+/// it is loaded.
+pub struct PhotoTile {
+    pub source: &'static str,
+    pub label: String,
+    pub url: String,
+    pub preview: String,
+    pub texture: Option<ryuko::Texture>,
+}
+
+/// The artist whose photo is being replaced, and the tiles the sources gave:
+/// source label, artist name, image URL, preview path.
+pub type PhotoResult = (i64, Vec<(&'static str, String, String, String)>);
+
+/// The artist whose photo is being replaced, and what the sources offered.
+pub struct PhotoPick {
+    pub artist_id: i64,
+    pub name: String,
+    pub loading: bool,
+    pub tiles: Vec<PhotoTile>,
+}
+
 /// Text fields for the tag editor, seeded from the song when the page opens.
 pub struct TagForm {
     pub song_id: i64,
@@ -579,6 +602,9 @@ pub struct State {
     pub cover_fetch_rx: Option<std::sync::mpsc::Receiver<(i64, nari_core::Result<Vec<u8>>)>>,
     /// One shot per launch: fill in artist photos that were never fetched.
     artists_fetched: bool,
+    /// The artist photo picker, and the search feeding it.
+    pub photo_pick: Option<PhotoPick>,
+    pub photo_rx: Option<std::sync::mpsc::Receiver<PhotoResult>>,
     /// Playback position is written to `resume.json` now and then, and read
     /// back once the player exists.
     resume_saved_frame: u64,
@@ -737,6 +763,8 @@ impl Default for State {
             metadata_search_requested: false,
             cover_fetch_rx: None,
             artists_fetched: false,
+            photo_pick: None,
+            photo_rx: None,
             resume_saved_frame: 0,
             resume_restored: false,
             start_page_done: false,

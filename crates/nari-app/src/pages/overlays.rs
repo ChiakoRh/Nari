@@ -6,7 +6,9 @@
 
 use std::path::Path;
 
-use ryuko::{icons, BoxOpts, ButtonOpts, ButtonVariant, DialogOpts, ScrollOpts, Size, Ui};
+use ryuko::{
+    icons, BoxOpts, ButtonOpts, ButtonVariant, DialogOpts, ImageOpts, ScrollOpts, Size, Ui,
+};
 
 use crate::state::{Page, State};
 use crate::widgets::{count_label, shorten};
@@ -18,6 +20,7 @@ pub(crate) fn overlays(ui: &mut Ui, state: &mut State) {
     delete_file(ui, state);
     save_artwork(ui, state);
     ignore_folder(ui, state);
+    photo_picker(ui, state);
 }
 
 /// A destructive confirmation. `None` means the dialog is still open, so the
@@ -150,6 +153,95 @@ fn online_metadata(ui: &mut Ui, state: &mut State) {
     }
     if state.tag_form.as_ref().map(|form| form.song_id) != Some(song_id) {
         state.metadata_for = None;
+    }
+}
+
+/// The "wrong photo?" picker: every picture the sources returned for one
+/// artist, a thumbnail each, one click to make it the artist's picture.
+fn photo_picker(ui: &mut Ui, state: &mut State) {
+    let Some(mut pick) = state.photo_pick.take() else {
+        return;
+    };
+    for tile in &mut pick.tiles {
+        if tile.texture.is_none() {
+            tile.texture = ui.image_load(&tile.preview).map(|(texture, _, _)| texture);
+        }
+    }
+
+    const TILE: f32 = 104.0;
+    const COLUMNS: usize = 3;
+    let mut open = true;
+    let mut dismissed = false;
+    let mut chosen: Option<usize> = None;
+    ui.dialog(
+        "Choose an artist photo",
+        &mut open,
+        DialogOpts::new().description(&pick.name),
+        |ui| {
+            if pick.loading {
+                ui.secondary("Looking through Deezer and Wikipedia…");
+            } else if pick.tiles.is_empty() {
+                ui.secondary("No photo came back for this name.");
+            } else {
+                ui.secondary("Click a picture to use it for this artist.");
+            }
+            if !pick.tiles.is_empty() {
+                let rows = pick.tiles.len().div_ceil(COLUMNS);
+                ui.scroll(
+                    ScrollOpts::new()
+                        .id("photo-pick")
+                        // Two rows fit whole; past that the dialog would grow taller
+                        // than a short window.
+                        .height(Size::Px((rows as f32 * (TILE + 68.0)).min(380.0)))
+                        .gap(8.0),
+                    |ui| {
+                        for (row, tiles) in pick.tiles.chunks(COLUMNS).enumerate() {
+                            ui.row(BoxOpts::new().gap(10.0), |ui| {
+                                for (column, tile) in tiles.iter().enumerate() {
+                                    let index = row * COLUMNS + column;
+                                    ui.column(BoxOpts::new().gap(4.0), |ui| {
+                                        if let Some(texture) = tile.texture {
+                                            ui.image(
+                                                texture,
+                                                ImageOpts::new()
+                                                    .width(Size::Px(TILE))
+                                                    .height(Size::Px(TILE))
+                                                    .radius(10.0),
+                                            );
+                                        }
+                                        // The artist name is the point: it is
+                                        // how two similar photos are told apart.
+                                        if ui.button(
+                                            &shorten(&tile.label, 18),
+                                            ButtonOpts::new().variant(ButtonVariant::Ghost),
+                                        ) {
+                                            chosen = Some(index);
+                                        }
+                                        ui.muted(tile.source);
+                                    });
+                                }
+                            });
+                        }
+                    },
+                );
+            }
+            ui.dialog_footer(|ui| {
+                if ui.button("Cancel", ButtonOpts::new()) {
+                    dismissed = true;
+                }
+            });
+        },
+    );
+
+    match chosen {
+        Some(index) => {
+            if let Some(tile) = pick.tiles.get(index) {
+                let url = tile.url.clone();
+                state.apply_photo(pick.artist_id, &url);
+            }
+        }
+        None if open && !dismissed => state.photo_pick = Some(pick),
+        None => {}
     }
 }
 

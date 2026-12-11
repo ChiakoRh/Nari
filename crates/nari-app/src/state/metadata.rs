@@ -142,6 +142,56 @@ impl State {
         });
     }
 
+    /// Looks for alternative pictures for one artist and opens the picker on
+    /// them. The current photo stays until the user chooses another.
+    pub fn open_photo_picker(&mut self, artist_id: i64, name: &str) {
+        self.photo_pick = Some(crate::state::PhotoPick {
+            artist_id,
+            name: name.to_string(),
+            loading: true,
+            tiles: Vec::new(),
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.photo_rx = Some(rx);
+        let name = name.to_string();
+        std::thread::spawn(move || {
+            let candidates =
+                nari_core::artist_info::artist_photo_candidates(&name).unwrap_or_default();
+            let previews = nari_core::artist_info::photo_previews(artist_id, candidates);
+            let tiles: Vec<_> = previews
+                .into_iter()
+                .map(|(candidate, path)| {
+                    (
+                        candidate.source,
+                        candidate.label,
+                        candidate.url,
+                        path.to_string_lossy().to_string(),
+                    )
+                })
+                .collect();
+            let _ = tx.send((artist_id, tiles));
+        });
+    }
+
+    /// Replaces the artist's picture with the chosen one. The cached texture is
+    /// dropped so the reload that follows the job loads the new file.
+    pub fn apply_photo(&mut self, artist_id: i64, url: &str) {
+        self.artist_covers.remove(&artist_id);
+        let url = url.to_string();
+        self.spawn_job("Choosing artist photo", move || {
+            let result = (|| -> nari_core::Result<bool> {
+                let db = Database::open()?;
+                nari_core::artist_info::apply_artist_photo(&db, artist_id, &url)
+            })();
+            match result {
+                Ok(true) => "Artist photo updated".to_string(),
+                Ok(false) => "That photo could not be downloaded".to_string(),
+                Err(error) => format!("Artist photo failed: {error}"),
+            }
+        });
+        self.photo_pick = None;
+    }
+
     pub fn fetch_artist_info(&mut self, artist_id: i64) {
         self.spawn_job("Fetching artist info", move || {
             let result = (|| -> nari_core::Result<()> {

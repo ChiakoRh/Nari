@@ -39,6 +39,14 @@ pub fn artist(ui: &mut Ui, state: &mut State, id: i64) {
             ) {
                 state.fetch_artist_info(id);
             }
+            // The automatic lookup matches on the name, so it cannot tell two
+            // artists apart; this hands the choice back to the listener.
+            if ui.button(
+                "Wrong photo?",
+                ButtonOpts::new().variant(ButtonVariant::Ghost),
+            ) {
+                state.open_photo_picker(id, &artist.name);
+            }
             if ui.button("Merge into...", ButtonOpts::new().icon(icons::USERS)) {
                 state.merge_filter = ryuko::TextBuffer::new("");
                 state.merge_artist_from = Some(id);

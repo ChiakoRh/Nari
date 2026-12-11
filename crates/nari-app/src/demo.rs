@@ -23,6 +23,7 @@ pub struct Aids {
     filter: Option<Filter>,
     metadata: bool,
     merge: bool,
+    photo: bool,
     page: Option<Page>,
     play: bool,
     song: Option<i64>,
@@ -52,6 +53,7 @@ impl Aids {
             }),
             metadata: std::env::var_os("NARI_METADATA").is_some(),
             merge: std::env::var_os("NARI_MERGE").is_some(),
+            photo: std::env::var_os("NARI_PHOTO").is_some(),
             page: std::env::var("NARI_PAGE")
                 .ok()
                 .and_then(|name| parse_page(&name)),
@@ -135,6 +137,16 @@ pub fn after_lyrics(ui: &mut Ui, state: &mut State) {
         && state.metadata_for.is_none()
     {
         state.metadata_search_requested = true;
+    }
+    // The picker needs the artist's name, which arrives with the library, so
+    // it opens a few frames in rather than before the first one.
+    if aids.photo && state.frame == 5 && state.photo_pick.is_none() {
+        if let Page::ArtistInfo(id) = state.page {
+            if let Some(artist) = state.library.artist(id) {
+                let name = artist.name.clone();
+                state.open_photo_picker(id, &name);
+            }
+        }
     }
     if aids.timing {
         state.lyrics_timing = true;

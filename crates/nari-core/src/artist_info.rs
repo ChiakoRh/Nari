@@ -81,21 +81,35 @@ fn is_person(name: &str) -> bool {
     !NOT_A_PERSON.contains(&names_match_clean(name).as_str())
 }
 
-fn artist_image_url(client: &reqwest::blocking::Client, name: &str) -> Option<String> {
-    let response = client
+/// One picture the picker can offer: where it came from, whose photo the source
+/// returned, and where the image lives.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhotoCandidate {
+    pub source: &'static str,
+    /// The artist name the source answered with. The wrong photo is usually
+    /// the wrong artist, so the picker shows this under every thumbnail.
+    pub label: String,
+    pub url: String,
+}
+
+fn deezer_search(client: &reqwest::blocking::Client, name: &str) -> Vec<DeezerArtist> {
+    let Ok(response) = client
         .get(format!("{DEEZER_BASE}/search/artist"))
         .query(&[("q", name)])
         .send()
-        .ok()?
-        .error_for_status()
-        .ok()?;
-    let search: DeezerSearch = response.json().ok()?;
+    else {
+        return Vec::new();
+    };
+    let Ok(response) = response.error_for_status() else {
+        return Vec::new();
+    };
+    let Ok(search) = response.json::<DeezerSearch>() else {
+        return Vec::new();
+    };
+    search.data
+}
 
-    let artist = search
-        .data
-        .iter()
-        .find(|candidate| names_match(&candidate.name, name))?;
-
+fn best_picture(artist: &DeezerArtist) -> Option<String> {
     for url in [
         &artist.picture_xl,
         &artist.picture_big,
@@ -106,6 +120,185 @@ fn artist_image_url(client: &reqwest::blocking::Client, name: &str) -> Option<St
         }
     }
     None
+}
+
+fn artist_image_url(client: &reqwest::blocking::Client, name: &str) -> Option<String> {
+    let artists = deezer_search(client, name);
+    let artist = artists
+        .iter()
+        .find(|candidate| names_match(&candidate.name, name))?;
+    best_picture(artist)
+}
+
+/// A free lead image from Wikipedia. English and Japanese are both tried
+/// because a Japanese artist often has an article in one and not the other.
+/// Coverage is patchy: a photo Wikipedia cannot host freely has no lead image,
+/// so a name that returns nothing simply contributes no row to the picker.
+fn wikipedia_picture(
+    client: &reqwest::blocking::Client,
+    lang: &str,
+    name: &str,
+    source: &'static str,
+) -> Option<PhotoCandidate> {
+    #[derive(Deserialize)]
+    struct Thumbnail {
+        #[serde(default)]
+        source: String,
+    }
+    #[derive(Deserialize)]
+    struct Page {
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        thumbnail: Option<Thumbnail>,
+    }
+    #[derive(Deserialize)]
+    struct Query {
+        #[serde(default)]
+        pages: std::collections::HashMap<String, Page>,
+    }
+    #[derive(Deserialize)]
+    struct Root {
+        query: Option<Query>,
+    }
+
+    let response = client
+        .get(format!("https://{lang}.wikipedia.org/w/api.php"))
+        .query(&[
+            ("action", "query"),
+            ("prop", "pageimages"),
+            ("piprop", "thumbnail"),
+            ("pithumbsize", "640"),
+            ("pilicense", "any"),
+            ("format", "json"),
+            ("redirects", "1"),
+            ("titles", name),
+        ])
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let root: Root = response.json().ok()?;
+    let page = root.query?.pages.into_values().next()?;
+    let url = page.thumbnail?.source;
+    if url.is_empty() {
+        return None;
+    }
+    Some(PhotoCandidate {
+        source,
+        label: page.title,
+        url,
+    })
+}
+
+/// Every picture the free sources offer, for the picker. Deezer contributes
+/// several because the usual wrong photo is a wrong artist with a similar
+/// name; Wikipedia adds one where it holds a free image. Exact name matches
+/// come first so the likely right answer is the leftmost tile.
+pub fn artist_photo_candidates(name: &str) -> Result<Vec<PhotoCandidate>> {
+    let mut photos = Vec::new();
+    if !is_person(name) {
+        return Ok(photos);
+    }
+    let client = http::client()?;
+
+    let mut artists = deezer_search(&client, name);
+    artists.sort_by_key(|artist| !names_match(&artist.name, name));
+    for artist in artists.iter().take(6) {
+        if let Some(url) = best_picture(artist) {
+            photos.push(PhotoCandidate {
+                source: "Deezer",
+                label: artist.name.clone(),
+                url,
+            });
+        }
+    }
+
+    for (lang, source) in [("en", "Wikipedia"), ("ja", "Wikipedia (ja)")] {
+        if let Some(photo) = wikipedia_picture(&client, lang, name, source) {
+            photos.push(photo);
+        }
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    photos.retain(|photo| seen.insert(photo.url.clone()));
+    Ok(photos)
+}
+
+/// Writes a square thumbnail for the picker and returns its path. The index is
+/// part of the name so a second search replaces the tiles of the first.
+pub fn save_photo_preview(artist_id: i64, index: usize, bytes: &[u8]) -> Option<PathBuf> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let thumb = decoded.resize_to_fill(160, 160, image::imageops::FilterType::Lanczos3);
+    crate::paths::ensure_dirs().ok()?;
+    let path = crate::paths::cover_cache_dir().join(format!("artist-{artist_id}-pick-{index}.jpg"));
+    thumb.save(&path).ok()?;
+    Some(path)
+}
+
+/// Downloads each candidate and writes a picker thumbnail for it. One client
+/// for the batch; a candidate whose download or decode failed is dropped
+/// rather than drawn as an empty tile.
+pub fn photo_previews(
+    artist_id: i64,
+    candidates: Vec<PhotoCandidate>,
+) -> Vec<(PhotoCandidate, PathBuf)> {
+    let Ok(client) = http::client() else {
+        return Vec::new();
+    };
+    candidates
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, candidate)| {
+            let bytes = download(&client, &candidate.url)?;
+            let path = save_photo_preview(artist_id, index, &bytes)?;
+            Some((candidate, path))
+        })
+        .collect()
+}
+
+/// Downloads one candidate and makes it the artist's picture. The file carries
+/// the timestamp because the image cache is keyed by path, and the previous
+/// file is removed once the row points at the new one.
+pub fn apply_artist_photo(db: &Database, artist_id: i64, url: &str) -> Result<bool> {
+    let client = http::client()?;
+    let Some(bytes) = download(&client, url) else {
+        return Ok(false);
+    };
+    let Some(decoded) = image::load_from_memory(&bytes).ok() else {
+        return Ok(false);
+    };
+    let thumb = decoded.resize_to_fill(320, 320, image::imageops::FilterType::Lanczos3);
+    crate::paths::ensure_dirs()?;
+    let path = crate::paths::cover_cache_dir()
+        .join(format!("artist-{artist_id}-{}.jpg", crate::db::now_secs()));
+    if thumb.save(&path).is_err() {
+        return Ok(false);
+    }
+    let previous: Option<String> = db
+        .conn
+        .query_row(
+            "SELECT image_path FROM artists WHERE id = ?1",
+            [artist_id],
+            |row| row.get(0),
+        )
+        .unwrap_or(None);
+    db.conn.execute(
+        "UPDATE artists SET image_path = ?1, updated_at = ?2 WHERE id = ?3",
+        rusqlite::params![
+            path.to_string_lossy().to_string(),
+            crate::db::now_secs(),
+            artist_id
+        ],
+    )?;
+    if let Some(previous) = previous {
+        let previous = PathBuf::from(previous);
+        if previous != path && previous.parent() == Some(crate::paths::cover_cache_dir().as_path())
+        {
+            let _ = std::fs::remove_file(previous);
+        }
+    }
+    Ok(true)
 }
 
 fn download(client: &reqwest::blocking::Client, url: &str) -> Option<Vec<u8>> {

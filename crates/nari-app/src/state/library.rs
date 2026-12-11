@@ -631,6 +631,39 @@ impl State {
     }
 
     pub fn poll_jobs(&mut self, ui: &mut ryuko::Ui) {
+        if let Some(rx) = &self.photo_rx {
+            match rx.try_recv() {
+                Ok((artist_id, tiles)) => {
+                    self.photo_rx = None;
+                    if let Some(pick) = self.photo_pick.as_mut() {
+                        // A result for a picker that was closed or reopened on
+                        // another artist is dropped, not shown.
+                        if pick.artist_id == artist_id {
+                            pick.loading = false;
+                            pick.tiles = tiles
+                                .into_iter()
+                                .map(|(source, label, url, preview)| crate::state::PhotoTile {
+                                    source,
+                                    label,
+                                    url,
+                                    preview,
+                                    texture: None,
+                                })
+                                .collect();
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    // The thread died before answering; say so instead of
+                    // leaving the dialog on "searching" for good.
+                    self.photo_rx = None;
+                    if let Some(pick) = self.photo_pick.as_mut() {
+                        pick.loading = false;
+                    }
+                }
+            }
+        }
         if let Some(rx) = &self.lyrics_alt_rx {
             match rx.try_recv() {
                 Ok((label, result)) => {
