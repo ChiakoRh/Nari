@@ -48,6 +48,14 @@ library of fifty.
 - Favorites, play history and skip tracking
 - Edit a song's tags and write them back to the file
 - Smart playlists that update themselves from a rule list
+- Merge two artists, split one apart, or ignore a folder without rescanning
+- Per-playlist covers, saved alongside the rest of your artwork
+
+**Lyrics**
+
+- A synced `.lrc` beside the file, or fetched from LRCLIB
+- A timing editor that stamps the line playing right now
+- A translation or romanization shown under each line, never saved
 
 **Playback**
 
@@ -61,6 +69,9 @@ library of fifty.
 - Last.fm scrobbling, with an offline queue
 - Discord Rich Presence
 - A tray icon that keeps the player running when the window is closed
+- Online metadata and cover lookup through the iTunes Search API, shown
+  before anything is written
+- An update check, an offline badge and a notification history
 
 **Looks**
 
