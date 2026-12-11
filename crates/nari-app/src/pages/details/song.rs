@@ -174,21 +174,31 @@ pub fn song(ui: &mut Ui, state: &mut State, id: i64) {
                                 .height(Size::Fill)
                                 .gap(4.0),
                             |ui| {
-                                ui.muted(&plays.to_string());
+                                ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                                    ui.spacer();
+                                    ui.muted(&plays.to_string());
+                                    ui.spacer();
+                                });
                                 let bar = (*plays as f32 / max as f32 * 74.0).max(2.0);
-                                ui.row(
+                                // The bars grow up from one baseline, so a
+                                // quiet month sits at the bottom instead of
+                                // hanging from the top of the column.
+                                ui.column(
                                     BoxOpts::new().width(Size::Fill).height(Size::Px(80.0)),
                                     |ui| {
                                         ui.spacer();
-                                        ui.boxed(
-                                            BoxOpts::new()
-                                                .width(Size::Px(18.0))
-                                                .height(Size::Px(bar))
-                                                .radius(4.0)
-                                                .bg(Color::token(Token::Accent)),
-                                            |_| {},
-                                        );
-                                        ui.spacer();
+                                        ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                                            ui.spacer();
+                                            ui.boxed(
+                                                BoxOpts::new()
+                                                    .width(Size::Px(18.0))
+                                                    .height(Size::Px(bar))
+                                                    .radius(4.0)
+                                                    .bg(Color::token(Token::Accent)),
+                                                |_| {},
+                                            );
+                                            ui.spacer();
+                                        });
                                     },
                                 );
                                 ui.row(BoxOpts::new().width(Size::Fill), |ui| {
