@@ -60,3 +60,4 @@ Thumbs.db
 # Tauri experiments, kept on disk only
 /tauri-app
 /tauri-spike
+commitmsg.txt
