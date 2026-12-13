@@ -36,7 +36,7 @@ a 2011 laptop with no GPU driver worth the name. Everything on screen is
 virtualized, so a library of fifty thousand songs scrolls as smoothly as a
 library of fifty.
 
-![Home](screenshots/home.png)
+![Home](screenshots/home.png?v=2)
 
 ## Features
 
@@ -87,13 +87,13 @@ shows the palette that song's artwork produces.
 
 | | |
 | --- | --- |
-| ![Home](screenshots/home.png) | ![Songs](screenshots/songs.png) |
+| ![Home](screenshots/home.png?v=2) | ![Songs](screenshots/songs.png?v=2) |
 | **Home**, a banner for the last song played | **Songs**, with covers, sort and a heart per row |
-| ![Albums](screenshots/albums.png) | ![Album](screenshots/album-12.png) |
+| ![Albums](screenshots/albums.png?v=2) | ![Album](screenshots/album-12.png?v=2) |
 | **Albums**, art first | **An album**, ready to play or queue |
-| ![Queue](screenshots/queue.png) | ![Now playing](screenshots/fullscreen.png) |
+| ![Queue](screenshots/queue.png?v=2) | ![Now playing](screenshots/fullscreen.png?v=2) |
 | **Up next**, reorderable and clearable | **Now playing**, full page with lyrics |
-| ![Settings](screenshots/settings.png) | ![Settings, interface](screenshots/settings-interface.png) |
+| ![Settings](screenshots/settings.png?v=2) | ![Settings, interface](screenshots/settings-interface.png?v=2) |
 | **Settings**, palette depth and accents | **Settings, interface**, scale and corners |
 
 ## Download
