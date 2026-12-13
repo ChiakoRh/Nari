@@ -203,6 +203,29 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                         .height(Size::Fill)
                         .gap(2.0),
                     |ui| {
+                        // Before the first timed line there is nothing to
+                        // highlight; a quiet note says the sheet is loaded and
+                        // waiting, instead of leaving a blank page.
+                        if active.is_none() {
+                            ui.column(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                                ui.spacer();
+                                ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                                    ui.spacer();
+                                    ui.icon(
+                                        icons::MUSIC,
+                                        36.0,
+                                        ryuko::Color::token(ryuko::Token::TextMuted),
+                                    );
+                                    ui.spacer();
+                                });
+                                ui.row(BoxOpts::new().width(Size::Fill), |ui| {
+                                    ui.spacer();
+                                    ui.muted("Waiting for the first line");
+                                    ui.spacer();
+                                });
+                                ui.spacer();
+                            });
+                        }
                         for (index, line) in lyrics.lines.iter().enumerate() {
                             let is_active = active == Some(index);
                             let translation = alt
