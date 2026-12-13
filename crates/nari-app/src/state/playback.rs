@@ -227,6 +227,13 @@ impl State {
         self.queue.set_position(index);
     }
 
+    /// Seeks once mpv has the file loaded. A seek sent during a load is
+    /// dropped, so the sync retries this until the position is reached.
+    pub fn seek_when_ready(&mut self, seconds: f64) {
+        self.resume_tries = 0;
+        self.resume_target = Some(seconds);
+    }
+
     pub fn seek_to(&mut self, seconds: f64) {
         if let Some(player) = self.player.as_ref() {
             let _ = player.seek_to(seconds);

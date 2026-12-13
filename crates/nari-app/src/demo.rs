@@ -220,10 +220,18 @@ pub fn after_lyrics(ui: &mut Ui, state: &mut State) {
             state.play_from(&ids, id);
         }
     }
+    // A seek before mpv has the file loaded is dropped, so this waits for a
+    // duration and only then jumps.
     if let Ok(seconds) = std::env::var("NARI_SEEK") {
-        if state.frame == 8 {
+        static SEEKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if state.frame >= 8
+            && state.duration > 0.0
+            && !SEEKED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
             if let Ok(seconds) = seconds.parse::<f64>() {
-                state.seek_to(seconds);
+                // The shared resume retry keeps asking until mpv reports the
+                // position, because a seek issued during a load is dropped.
+                state.seek_when_ready(seconds);
             }
         }
     }
