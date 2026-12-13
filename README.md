@@ -82,14 +82,19 @@ library of fifty.
 
 ## Screenshots
 
+Every shot below was taken while a different song was playing, so each page
+shows the palette that song's artwork produces.
+
 | | |
 | --- | --- |
-| ![Songs](screenshots/songs.png) | ![Albums](screenshots/albums.png) |
-| **Songs**, with covers, sort and a heart per row | **Albums**, art first |
-| ![Album](screenshots/album-12.png) | ![Queue](screenshots/queue.png) |
-| **An album**, ready to play or queue | **Up next**, reorderable and clearable |
-| ![Now playing](screenshots/fullscreen.png) | ![Settings](screenshots/settings.png) |
-| **Now playing**, full page with lyrics | **Settings**, palette depth and accents |
+| ![Home](screenshots/home.png) | ![Songs](screenshots/songs.png) |
+| **Home**, a banner for the last song played | **Songs**, with covers, sort and a heart per row |
+| ![Albums](screenshots/albums.png) | ![Album](screenshots/album-12.png) |
+| **Albums**, art first | **An album**, ready to play or queue |
+| ![Queue](screenshots/queue.png) | ![Now playing](screenshots/fullscreen.png) |
+| **Up next**, reorderable and clearable | **Now playing**, full page with lyrics |
+| ![Settings](screenshots/settings.png) | ![Settings, interface](screenshots/settings-interface.png) |
+| **Settings**, palette depth and accents | **Settings, interface**, scale and corners |
 
 ## Download
 
