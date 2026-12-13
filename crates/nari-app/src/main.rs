@@ -183,7 +183,7 @@ fn main() {
         theme::apply_accent(
             ui,
             if state.settings.dynamic_theme {
-                state.accent
+                state.theme_spec()
             } else {
                 None
             },

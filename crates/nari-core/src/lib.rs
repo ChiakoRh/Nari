@@ -14,6 +14,7 @@ pub mod library;
 pub mod lyrics;
 pub mod metadata;
 pub mod nora_import;
+pub mod palette;
 pub mod paths;
 pub mod player;
 pub mod queries;

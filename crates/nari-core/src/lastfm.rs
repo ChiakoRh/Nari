@@ -242,6 +242,8 @@ pub fn flush(db: &Database, credentials: &LastFmCredentials) -> Result<u64> {
                 album_artists: Vec::new(),
                 cover_path: None,
                 accent: None,
+                palette: None,
+                palette_meta: None,
                 genres: Vec::new(),
                 duration_secs: 0.0,
                 track_number: None,

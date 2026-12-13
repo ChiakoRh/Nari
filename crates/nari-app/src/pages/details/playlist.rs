@@ -106,7 +106,8 @@ pub fn playlist(ui: &mut Ui, state: &mut State, id: i64) {
                 .ok()
                 .and_then(|bytes| nari_core::artwork::save_cover_bytes(&bytes))
             {
-                Some((cover, _)) => {
+                Some(cover) => {
+                    let cover = cover.path;
                     state.write(
                         |db| queries::set_playlist_cover(db, id, Some(&cover)),
                         "save the playlist cover",

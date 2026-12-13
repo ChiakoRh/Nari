@@ -25,7 +25,18 @@ path = "src/bin/audio.rs"
 [dependencies]
 ryuko = { workspace = true }
 libmpv2 = { workspace = true }
+nari-core = { path = "../crates/nari-core" }
+image = { workspace = true }
+palette_extract = "0.1.0"
 
 [[bin]]
 name = "spike_path"
 path = "src/bin/path.rs"
+
+[[bin]]
+name = "spike_hist"
+path = "src/bin/hist.rs"
+
+[[bin]]
+name = "spike_roles"
+path = "src/bin/roles.rs"

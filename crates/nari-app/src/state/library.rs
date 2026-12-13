@@ -33,6 +33,35 @@ impl State {
                 );
                 self.db = Some(db);
                 self.restore_view();
+                // Covers scanned before the six swatches or the rule's
+                // measurements existed only carry one accent; fill them in once,
+                // off the UI thread.
+                let missing = self
+                    .db
+                    .as_ref()
+                    .and_then(|db| {
+                        db.conn
+                            .query_row(
+                                "SELECT count(*) FROM songs
+                                 WHERE (palette IS NULL OR palette_meta IS NULL)
+                                   AND cover_path IS NOT NULL",
+                                [],
+                                |row| row.get::<_, i64>(0),
+                            )
+                            .ok()
+                    })
+                    .unwrap_or(0);
+                if missing > 0 {
+                    self.spawn_quiet_job(move || {
+                        let Ok(db) = Database::open() else {
+                            return String::new();
+                        };
+                        match nari_core::artwork::backfill_palettes(&db, 5000) {
+                            Ok(done) => format!("Cover colours read: {done}"),
+                            Err(error) => format!("Cover colours failed: {error}"),
+                        }
+                    });
+                }
             }
 
             if !self.autostart_applied {
@@ -185,6 +214,14 @@ impl State {
             .now_playing()
             .and_then(|song| song.accent.as_deref())
             .and_then(crate::theme::parse_hex);
+        self.palette = self
+            .now_playing()
+            .and_then(|song| song.palette.as_deref())
+            .map(nari_core::palette::decode);
+        self.palette_meta = self
+            .now_playing()
+            .and_then(|song| song.palette_meta.as_deref())
+            .and_then(nari_core::palette::decode_meta);
         self.accent = playing.or_else(|| crate::theme::pick_accent(&self.library.songs));
     }
 

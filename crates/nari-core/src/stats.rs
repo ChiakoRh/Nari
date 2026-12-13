@@ -202,7 +202,7 @@ pub fn similar_songs(db: &Database, song_id: i64, limit: i64) -> Result<Vec<Song
                             WHERE sl.song_id = s.id)), ''),
                 COALESCE((SELECT GROUP_CONCAT(g.name, '|') FROM genres_songs sg
                           JOIN genres g ON g.id = sg.genre_id WHERE sg.song_id = s.id), ''),
-                s.cover_path, s.accent,
+                s.cover_path, s.accent, s.palette, s.palette_meta,
                    (SELECT count(*) FROM album_songs x
                     WHERE x.song_id = s.id
                       AND x.album_id IN (SELECT album_id FROM album_songs WHERE song_id = ?1))
@@ -245,6 +245,8 @@ fn map_song_stat(row: &rusqlite::Row<'_>) -> rusqlite::Result<Song> {
         album_artists: split(row.get(11)?),
         cover_path: row.get(13)?,
         accent: row.get(14)?,
+        palette: row.get(15)?,
+        palette_meta: row.get(16)?,
         genres: split(row.get(12)?),
         duration_secs: row.get(3)?,
         track_number: row.get(4)?,

@@ -211,7 +211,11 @@ pub fn after_lyrics(ui: &mut Ui, state: &mut State) {
     }
     // Starting playback without a click keeps the cost measurement honest.
     if aids.play && state.frame == 4 && !state.playing {
-        if let Some(id) = state.library.songs.first().map(|song| song.id) {
+        // NARI_SONG picks the track, so a theme test can walk several covers.
+        let id = aids
+            .song
+            .or_else(|| state.library.songs.first().map(|song| song.id));
+        if let Some(id) = id {
             // Barely audible: these runs are measurements, not listening.
             if let Some(player) = state.player.as_ref() {
                 let _ = player.set_volume(1.0);

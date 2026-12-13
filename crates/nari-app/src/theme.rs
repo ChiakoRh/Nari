@@ -134,13 +134,13 @@ pub fn variant_color(accent: (u8, u8, u8), variant: Variant) -> Color {
     )
 }
 
-/// What the last palette was built from: cover colour, mode, variant, style.
-pub type Applied = Option<((u8, u8, u8), ThemeMode, Variant, Style)>;
+/// What the last palette was built from: the room, mode, variant and style.
+pub type Applied = Option<(ThemeSpec, ThemeMode, Variant, Style)>;
 
 /// How far the cover colour reaches past the accent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
-    /// Nora's model: a neutral page whose surfaces only hint at the cover.
+    /// Nora's model: the page carries the room, the surfaces only hint at it.
     Subtle,
     /// The earlier Nari palette: page, surfaces and borders all carry the hue.
     Rich,
@@ -155,6 +155,44 @@ impl Style {
             Style::Rich
         } else {
             Style::Subtle
+        }
+    }
+}
+
+/// The room the six-role rule chose, plus the control colour. Built in
+/// `State::theme_spec`; `theme.rs` only turns it into tokens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThemeSpec {
+    /// Room hue in degrees, saturation and lightness 0..=1.
+    pub hue: f32,
+    pub saturation: f32,
+    pub lightness: f32,
+    pub accent: (u8, u8, u8),
+}
+
+/// The number the surface spread is anchored to: the `Vibrant` variant, which
+/// is the default, must keep the room exactly as the rule tuned it.
+const TINT_ANCHOR: f32 = 0.30;
+
+impl ThemeSpec {
+    pub fn from_roles(roles: nari_core::palette::Roles) -> Option<ThemeSpec> {
+        Some(ThemeSpec {
+            hue: roles.hue,
+            saturation: roles.saturation,
+            lightness: roles.lightness,
+            accent: roles.accent?,
+        })
+    }
+
+    /// The pre-rule behaviour, for a cover stored before the rule existed: one
+    /// accent hue and a fixed spread. Backfill replaces these rows.
+    pub fn from_accent(accent: (u8, u8, u8)) -> ThemeSpec {
+        let (hue, _, _) = rgb_to_hsl(accent);
+        ThemeSpec {
+            hue,
+            saturation: 0.16,
+            lightness: 0.115,
+            accent,
         }
     }
 }
@@ -177,158 +215,60 @@ struct Palette {
     accent: Color,
 }
 
-fn build_palette(hue: f32, dark: bool, variant: Variant, style: Style) -> Palette {
-    if style == Style::Subtle {
-        let neutral_hue = if dark { 228.0 } else { 212.0 };
-        let tint = 0.05;
-        let foreground = if dark {
-            hsl(neutral_hue, 0.02, 0.97)
-        } else {
-            hsl(neutral_hue, 0.05, 0.08)
-        };
+/// The room comes from the rule unchanged; `variant` only decides how far the
+/// tint reaches from the page into the surfaces, which is what the twelve tones
+/// in the settings are for.
+fn build_palette(spec: ThemeSpec, dark: bool, variant: Variant, style: Style) -> Palette {
+    let spread = (variant.tint / TINT_ANCHOR).clamp(0.5, 1.3);
+    let rich = style == Style::Rich;
+    let hue = spec.hue;
+    let room = spec.saturation * if rich { 1.15 } else { 1.0 };
+    let (accent_red, accent_green, accent_blue) = spec.accent;
+    let accent = if dark {
+        Color::rgba(accent_red, accent_green, accent_blue, 255)
+    } else {
+        // On a pale page the cover's control colour is too light to read, so it
+        // keeps its hue and saturation but drops to a contrast-safe lightness.
+        let (hue_of, saturation_of, _) = rgb_to_hsl(spec.accent);
+        hsl(hue_of, saturation_of * 0.85, 0.42)
+    };
+
+    if !dark {
         return Palette {
-            background: if dark {
-                hsl(neutral_hue, 0.07, 0.14)
-            } else {
-                hsl(neutral_hue, 0.0, 1.0)
-            },
-            surface: if dark {
-                hsl(hue, tint, 0.20)
-            } else {
-                hsl(hue, variant.saturation.min(0.25), 0.94)
-            },
-            surface_raised: if dark {
-                hsl(hue, tint, 0.24)
-            } else {
-                hsl(hue, variant.saturation.min(0.30), 0.90)
-            },
-            surface_muted: if dark {
-                hsl(hue, tint, 0.17)
-            } else {
-                hsl(hue, variant.saturation.min(0.20), 0.96)
-            },
-            foreground,
-            text_secondary: if dark {
-                hsl(neutral_hue, 0.03, 0.72)
-            } else {
-                hsl(neutral_hue, 0.05, 0.36)
-            },
-            text_muted: if dark {
-                hsl(neutral_hue, 0.03, 0.54)
-            } else {
-                hsl(neutral_hue, 0.04, 0.50)
-            },
-            border: if dark {
-                hsl(hue, tint, 0.26)
-            } else {
-                hsl(hue, tint, 0.84)
-            },
-            border_subtle: if dark {
-                hsl(hue, tint, 0.19)
-            } else {
-                hsl(hue, tint, 0.89)
-            },
-            border_strong: if dark {
-                hsl(hue, tint, 0.34)
-            } else {
-                hsl(hue, tint, 0.75)
-            },
-            track: if dark {
-                hsl(hue, tint, 0.25)
-            } else {
-                hsl(hue, tint, 0.86)
-            },
-            track_hover: if dark {
-                hsl(hue, tint, 0.31)
-            } else {
-                hsl(hue, tint, 0.80)
-            },
-            accent: hsl(
-                hue,
-                variant.saturation,
-                if dark {
-                    variant.lightness.max(0.60)
-                } else {
-                    variant.lightness.min(0.42)
-                },
-            ),
+            background: hsl(hue, room * 0.35, 0.975),
+            surface: hsl(hue, room * 0.30 * spread, 0.955),
+            surface_raised: hsl(hue, room * 0.30 * spread, 0.925),
+            surface_muted: hsl(hue, room * 0.25 * spread, 0.945),
+            foreground: hsl(hue, 0.10, 0.14),
+            text_secondary: hsl(hue, 0.08, 0.38),
+            text_muted: hsl(hue, 0.07, 0.52),
+            border: hsl(hue, room * 0.30 * spread, 0.87),
+            border_subtle: hsl(hue, room * 0.25 * spread, 0.91),
+            border_strong: hsl(hue, room * 0.35 * spread, 0.78),
+            track: hsl(hue, room * 0.25 * spread, 0.89),
+            track_hover: hsl(hue, room * 0.30 * spread, 0.83),
+            accent,
         };
     }
 
-    // Rich: the page itself is tinted. The dark levels stay under 0.13
-    // lightness so a pale cover cannot wash the interface out.
-    let surface_saturation = variant.tint * 0.30;
-    let foreground = if dark {
-        hsl(hue, 0.05, 0.96)
-    } else {
-        hsl(hue, 0.10, 0.12)
-    };
+    // Dark: the page is the room. The steps above it are fixed distances in
+    // lightness, so a nearly black room and a lighter one both keep their
+    // surfaces visible.
+    let layer = |offset: f32| (spec.lightness + offset).clamp(0.0, 0.34);
     Palette {
-        background: if dark {
-            hsl(hue, surface_saturation, 0.115)
-        } else {
-            hsl(hue, surface_saturation * 0.6, 0.975)
-        },
-        surface: if dark {
-            hsl(hue, surface_saturation, 0.150)
-        } else {
-            hsl(hue, surface_saturation * 0.7, 0.945)
-        },
-        surface_raised: if dark {
-            hsl(hue, surface_saturation, 0.190)
-        } else {
-            hsl(hue, surface_saturation * 0.7, 0.905)
-        },
-        surface_muted: if dark {
-            hsl(hue, surface_saturation * 0.8, 0.128)
-        } else {
-            hsl(hue, surface_saturation * 0.6, 0.925)
-        },
-        foreground,
-        text_secondary: if dark {
-            hsl(hue, 0.07, 0.72)
-        } else {
-            hsl(hue, 0.08, 0.36)
-        },
-        text_muted: if dark {
-            hsl(hue, 0.06, 0.54)
-        } else {
-            hsl(hue, 0.07, 0.50)
-        },
-        border: if dark {
-            hsl(hue, surface_saturation * 0.7, 0.26)
-        } else {
-            hsl(hue, surface_saturation * 0.5, 0.84)
-        },
-        border_subtle: if dark {
-            hsl(hue, surface_saturation * 0.6, 0.19)
-        } else {
-            hsl(hue, surface_saturation * 0.5, 0.89)
-        },
-        border_strong: if dark {
-            hsl(hue, surface_saturation * 0.7, 0.34)
-        } else {
-            hsl(hue, surface_saturation * 0.5, 0.75)
-        },
-        track: if dark {
-            hsl(hue, surface_saturation * 0.6, 0.24)
-        } else {
-            hsl(hue, surface_saturation * 0.5, 0.86)
-        },
-        track_hover: if dark {
-            hsl(hue, surface_saturation * 0.6, 0.30)
-        } else {
-            hsl(hue, surface_saturation * 0.5, 0.80)
-        },
-        accent: hsl(
-            hue,
-            variant.saturation,
-            if dark {
-                variant.lightness.max(0.52)
-            } else {
-                variant.lightness.min(0.55)
-            },
-        ),
+        background: hsl(hue, room, spec.lightness),
+        surface: hsl(hue, room * 0.80 * spread, layer(0.048)),
+        surface_raised: hsl(hue, room * 0.62 * spread, layer(0.090)),
+        surface_muted: hsl(hue, room * 0.70 * spread, layer(0.026)),
+        foreground: hsl(hue, (room + 0.04).min(0.14), 0.94),
+        text_secondary: hsl(hue, (room + 0.03).min(0.12), 0.62),
+        text_muted: hsl(hue, (room + 0.02).min(0.10), 0.45),
+        border: hsl(hue, room * 0.70 * spread, layer(0.100)),
+        border_subtle: hsl(hue, room * 0.55 * spread, layer(0.060)),
+        border_strong: hsl(hue, room * 0.75 * spread, layer(0.160)),
+        track: hsl(hue, room * 0.60 * spread, layer(0.090)),
+        track_hover: hsl(hue, room * 0.65 * spread, layer(0.130)),
+        accent,
     }
 }
 
@@ -341,19 +281,19 @@ pub fn parse_accent(name: &str) -> Option<ryuko::Accent> {
         .find(|accent| accent.name().eq_ignore_ascii_case(name))
 }
 
-/// Nari follows the library's own artwork instead of a fixed accent. The whole
-/// palette is rebuilt from the accent's hue so the text keeps its contrast,
-/// which a plain mix into a fixed palette cannot guarantee. Rebuilding is cheap
-/// but only needed when the accent, mode, variant or style changes;
-/// `State::accent_applied` remembers that set.
+/// Nari follows the library's own artwork instead of a fixed accent. The room
+/// and the control colour come from the six-role rule, and the whole palette is
+/// rebuilt so the text keeps its contrast, which a plain mix into a fixed
+/// palette cannot guarantee. Rebuilding is cheap but only needed when the spec,
+/// mode, variant or style changes; `State::accent_applied` remembers that set.
 pub fn apply_accent(
     ui: &mut Ui,
-    accent: Option<(u8, u8, u8)>,
+    spec: Option<ThemeSpec>,
     variant: Variant,
     style: Style,
     applied: &mut Applied,
 ) {
-    let Some((red, green, blue)) = accent else {
+    let Some(spec) = spec else {
         // Dynamic theme turned off: put the stock palette back once.
         if applied.is_some() {
             let mode = ui.theme_mode();
@@ -366,11 +306,10 @@ pub fn apply_accent(
     // change by rewriting the whole colour table for ~0.32 s, which would erase
     // a palette written only once; 20 `set_color` calls cost nothing next to a
     // frame of layout.
-    *applied = Some(((red, green, blue), ui.theme_mode(), variant, style));
+    *applied = Some((spec, ui.theme_mode(), variant, style));
     let mode = ui.theme_mode();
     let dark = mode == ThemeMode::Dark;
-    let (hue, _, _) = rgb_to_hsl((red, green, blue));
-    let palette = build_palette(hue, dark, variant, style);
+    let palette = build_palette(spec, dark, variant, style);
     let accent_color = palette.accent;
     let (ar, ag, ab) = (accent_color.r(), accent_color.g(), accent_color.b());
 
@@ -389,19 +328,25 @@ pub fn apply_accent(
         (Token::Accent, accent_color),
         (
             Token::AccentStrong,
-            hsl(
-                hue,
-                variant.saturation,
-                (variant.lightness + if dark { 0.12 } else { -0.12 }).clamp(0.0, 1.0),
-            ),
+            // Derived from the control colour, not the room: a cover whose room
+            // is grey and whose control is red must not tint the buttons red by
+            // accident.
+            {
+                let (accent_hue, accent_saturation, accent_lightness) = rgb_to_hsl(spec.accent);
+                hsl(
+                    accent_hue,
+                    accent_saturation,
+                    (accent_lightness + if dark { 0.10 } else { -0.08 }).clamp(0.0, 1.0),
+                )
+            },
         ),
         (Token::AccentSubtle, Color::rgba(ar, ag, ab, 40)),
         (
             Token::AccentForeground,
             if luminance(ar, ag, ab) > 0.55 {
-                hsl(hue, 0.08, 0.10)
+                hsl(rgb_to_hsl(spec.accent).0, 0.08, 0.10)
             } else {
-                hsl(hue, 0.05, 0.98)
+                hsl(rgb_to_hsl(spec.accent).0, 0.05, 0.98)
             },
         ),
         (Token::ControlOn, accent_color),

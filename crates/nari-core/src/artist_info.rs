@@ -479,13 +479,19 @@ pub fn fetch_missing_covers(db: &Database) -> Result<u64> {
         let Some(bytes) = download(&client, &url) else {
             continue;
         };
-        let Some((path, accent)) = crate::artwork::save_cover_bytes(&bytes) else {
+        let Some(cover) = crate::artwork::save_cover_bytes(&bytes) else {
             continue;
         };
         db.conn.execute(
-            "UPDATE songs SET cover_path = ?1, accent = ?2
-             WHERE id IN (SELECT song_id FROM album_songs WHERE album_id = ?3)",
-            rusqlite::params![path, accent, album_id],
+            "UPDATE songs SET cover_path = ?1, accent = ?2, palette = ?3, palette_meta = ?4
+             WHERE id IN (SELECT song_id FROM album_songs WHERE album_id = ?5)",
+            rusqlite::params![
+                cover.path,
+                cover.accent,
+                cover.palette,
+                cover.meta,
+                album_id
+            ],
         )?;
         fetched += 1;
     }

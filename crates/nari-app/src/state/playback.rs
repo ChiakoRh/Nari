@@ -78,12 +78,20 @@ impl State {
         // The palette has to follow whatever mpv is playing, not only a
         // track the listener started: an automatic next and a restored
         // session arrive here with no other code setting the accent.
-        let track_accent = self
-            .now_playing()
-            .and_then(|song| song.accent.as_deref())
-            .and_then(crate::theme::parse_hex);
+        let (track_accent, track_palette, track_meta) = match self.now_playing() {
+            Some(song) => (
+                song.accent.as_deref().and_then(crate::theme::parse_hex),
+                song.palette.as_deref().map(nari_core::palette::decode),
+                song.palette_meta
+                    .as_deref()
+                    .and_then(nari_core::palette::decode_meta),
+            ),
+            None => (None, None, None),
+        };
         if track_accent.is_some() {
             self.accent = track_accent;
+            self.palette = track_palette;
+            self.palette_meta = track_meta;
         }
 
         self.scrobbler.observe(
@@ -149,6 +157,11 @@ impl State {
                 .as_deref()
                 .and_then(crate::theme::parse_hex)
                 .or(self.accent);
+            self.palette = song.palette.as_deref().map(nari_core::palette::decode);
+            self.palette_meta = song
+                .palette_meta
+                .as_deref()
+                .and_then(nari_core::palette::decode_meta);
         }
     }
 

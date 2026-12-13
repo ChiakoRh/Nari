@@ -36,6 +36,16 @@ pub fn dominant_hex(image: &image::DynamicImage) -> String {
     format!("#{:02x}{:02x}{:02x}", best.1 .0, best.1 .1, best.1 .2)
 }
 
+/// A stored cover: where it lives, the accent the theme should use, and the
+/// six swatches it was cut from, already encoded for the database.
+pub struct Cover {
+    pub path: String,
+    pub accent: String,
+    pub palette: String,
+    /// Median luma, neutral share and per-slot coverage, encoded for storage.
+    pub meta: String,
+}
+
 /// Decodes, shrinks and stores a cover, returning its path and accent color.
 /// A file that already exists is reused, which is what keeps identical album
 /// art from being stored once per song.
@@ -43,16 +53,75 @@ pub fn dominant_hex(image: &image::DynamicImage) -> String {
 /// The cache name carries a version: `cover-` files written before the change
 /// from `resize_exact` (which distorted non-square art) are left unreferenced
 /// and swept by the scan instead of being served again.
-pub fn save_cover_bytes(bytes: &[u8]) -> Option<(String, String)> {
+pub fn save_cover_bytes(bytes: &[u8]) -> Option<Cover> {
     let decoded = image::load_from_memory(bytes).ok()?;
     let thumb = decoded.resize_to_fill(320, 320, image::imageops::FilterType::Lanczos3);
-    let accent = dominant_hex(&thumb);
+    let analysis = crate::palette::analyse(&thumb);
+    let swatches = analysis.swatches;
+    // Nora's accent is the light vibrant tone in the dark theme; the theme
+    // picks the matching tone for light mode from the same text.
+    let accent = swatches[crate::palette::LIGHT_VIBRANT]
+        .or(swatches[crate::palette::VIBRANT])
+        .or(swatches[crate::palette::MUTED])
+        .map(|(red, green, blue)| format!("#{red:02x}{green:02x}{blue:02x}"))
+        .unwrap_or_else(|| dominant_hex(&thumb));
     crate::paths::ensure_dirs().ok()?;
     let path = crate::paths::cover_cache_dir().join(format!("cover2-{}.jpg", fnv_hex(bytes)));
     if !path.exists() {
         thumb.save(&path).ok()?;
     }
-    Some((path.to_string_lossy().to_string(), accent))
+    Some(Cover {
+        path: path.to_string_lossy().to_string(),
+        accent,
+        palette: crate::palette::encode(&swatches),
+        meta: crate::palette::encode_meta(&analysis.meta),
+    })
+}
+
+/// Gives songs whose cover was stored before the six swatches existed their
+/// palette, and songs stored before the rule existed their measured median,
+/// neutral share and coverage. Decoding a cached 320 px JPEG costs a couple of
+/// milliseconds, so this belongs in a background job, not in the scan itself.
+pub fn backfill_palettes(db: &crate::Database, limit: i64) -> crate::Result<usize> {
+    let rows: Vec<(i64, String)> = {
+        let mut statement = db.conn.prepare(
+            "SELECT id, cover_path FROM songs
+             WHERE (palette IS NULL OR palette_meta IS NULL) AND cover_path IS NOT NULL
+             ORDER BY id LIMIT ?1",
+        )?;
+        let rows = statement.query_map([limit], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut done = 0;
+    // One transaction for the batch: a per-row commit pays a WAL fsync each
+    // time, which is most of the cost on this disk.
+    let transaction = db.conn.unchecked_transaction()?;
+    for (id, path) in rows {
+        let Ok(image) = image::open(&path) else {
+            // A cover file the cache swept: leave the row alone rather than
+            // marking it done with nothing to show.
+            continue;
+        };
+        let analysis = crate::palette::analyse(&image);
+        let swatches = analysis.swatches;
+        let accent = swatches[crate::palette::LIGHT_VIBRANT]
+            .or(swatches[crate::palette::VIBRANT])
+            .or(swatches[crate::palette::MUTED])
+            .map(|(red, green, blue)| format!("#{red:02x}{green:02x}{blue:02x}"));
+        transaction.execute(
+            "UPDATE songs SET palette = ?1, accent = COALESCE(?2, accent), palette_meta = ?3
+             WHERE id = ?4",
+            rusqlite::params![
+                crate::palette::encode(&swatches),
+                accent,
+                crate::palette::encode_meta(&analysis.meta),
+                id
+            ],
+        )?;
+        done += 1;
+    }
+    transaction.commit()?;
+    Ok(done)
 }
 
 /// A `cover.jpg`-style image next to the audio, or in the album folder when

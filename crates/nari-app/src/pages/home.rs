@@ -147,6 +147,55 @@ fn quick_tile(ui: &mut Ui, state: &mut State, song: &Song, ids: &[i64]) {
     }
 }
 
+/// Nora's Home names the playing track and the one after it. Two cards, so a
+/// glance at the page answers "what is on" and "what is next".
+fn now_next(ui: &mut Ui, state: &mut State) {
+    let now = state.now_playing().cloned();
+    let next = state
+        .queue
+        .next_index()
+        .and_then(|index| state.queue.entries().get(index))
+        .and_then(|entry| state.library.song(entry.song_id))
+        .cloned();
+    if now.is_none() && next.is_none() {
+        return;
+    }
+    ui.row(BoxOpts::new().width(Size::Fill).gap(14.0), |ui| {
+        now_next_card(ui, state, "PLAYING NOW", now.as_ref());
+        now_next_card(ui, state, "PLAYING NEXT", next.as_ref());
+    });
+}
+
+fn now_next_card(ui: &mut Ui, state: &mut State, label: &str, song: Option<&Song>) {
+    let texture = song.and_then(|song| state.cover(song));
+    let title = song
+        .map(|song| shorten(&song.title, 34))
+        .unwrap_or_else(|| "Nothing playing".to_string());
+    let artists = song
+        .map(|song| crate::widgets::shorten_px(&song.artists.join(", "), 150.0))
+        .unwrap_or_default();
+    let id = label.to_ascii_lowercase().replace(' ', "-");
+    ui.card(
+        CardOpts::new()
+            .id(format!("home-{id}"))
+            .width(Size::Fill)
+            .pad_xy(10.0, 10.0)
+            .gap(8.0),
+        |ui| {
+            ui.muted(label);
+            ui.row(BoxOpts::new().width(Size::Fill).gap(10.0), |ui| {
+                cover(ui, texture, 52.0, 8.0);
+                ui.column(BoxOpts::new().gap(2.0), |ui| {
+                    ui.secondary(&title);
+                    if !artists.is_empty() {
+                        ui.muted(&artists);
+                    }
+                });
+            });
+        },
+    );
+}
+
 /// The top of Home: the newest album as a tinted banner with its cover and a
 /// play button, the way Nora opens. The counts that used to sit in a loose
 /// heading line belong here.
@@ -269,12 +318,12 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         .cloned()
         .collect::<Vec<_>>();
     let songs = state.library.songs.len();
-    // Last played, then most played, then anything: a fresh library has no
-    // history but still has songs to show.
+    // The banner follows the playhead first: while a track is playing it is
+    // the last song heard, and naming a different one read as a bug. History,
+    // then the most played, then anything, covers a fresh library.
     let last = state
-        .library
-        .recent
-        .first()
+        .now_playing()
+        .or_else(|| state.library.recent.first())
         .or_else(|| state.library.most_played.first())
         .or_else(|| state.library.songs.first())
         .cloned();
@@ -291,6 +340,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                 .fade_edges(true),
             |ui| {
                 hero_bar(ui, state, last.as_ref(), songs);
+                now_next(ui, state);
 
                 ui.row(BoxOpts::new().width(Size::Fill).gap(14.0), |ui| {
                     let favorites = state

@@ -28,6 +28,8 @@ impl Database {
         conn.execute_batch(include_str!("db/schema.sql"))?;
         add_column(&conn, "ALTER TABLE songs ADD COLUMN cover_path TEXT")?;
         add_column(&conn, "ALTER TABLE songs ADD COLUMN accent TEXT")?;
+        add_column(&conn, "ALTER TABLE songs ADD COLUMN palette TEXT")?;
+        add_column(&conn, "ALTER TABLE songs ADD COLUMN palette_meta TEXT")?;
         add_column(&conn, "ALTER TABLE artists ADD COLUMN image_path TEXT")?;
         add_column(&conn, "ALTER TABLE artists ADD COLUMN bio TEXT")?;
         add_column(&conn, "ALTER TABLE artists ADD COLUMN similar TEXT")?;

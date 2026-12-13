@@ -218,11 +218,19 @@ pub fn merge_artists(db: &Database, from: i64, into: i64) -> Result<usize> {
 /// same resizing cache the scanner uses, so the list and the player get the
 /// accent colour too.
 pub fn set_song_cover(db: &Database, song_id: i64, bytes: &[u8]) -> Result<()> {
-    let (cover, accent) = crate::artwork::save_cover_bytes(bytes)
+    let cover = crate::artwork::save_cover_bytes(bytes)
         .ok_or_else(|| crate::NariError::Other("not a readable image".into()))?;
     db.conn.execute(
-        "UPDATE songs SET cover_path = ?1, accent = ?2, updated_at = ?3 WHERE id = ?4",
-        params![cover, accent, crate::db::now_secs(), song_id],
+        "UPDATE songs SET cover_path = ?1, accent = ?2, palette = ?3, palette_meta = ?4,
+             updated_at = ?5 WHERE id = ?6",
+        params![
+            cover.path,
+            cover.accent,
+            cover.palette,
+            cover.meta,
+            crate::db::now_secs(),
+            song_id
+        ],
     )?;
     Ok(())
 }

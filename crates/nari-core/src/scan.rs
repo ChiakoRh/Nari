@@ -113,7 +113,7 @@ pub fn normalize_album_title(raw: &str) -> String {
     title.to_string()
 }
 
-fn save_cover(tag: Option<&lofty::tag::Tag>, audio: &Path) -> Option<(String, String)> {
+fn save_cover(tag: Option<&lofty::tag::Tag>, audio: &Path) -> Option<crate::artwork::Cover> {
     let data = tag
         .and_then(|tag| tag.pictures().first())
         .map(|picture| picture.data().to_vec())
@@ -360,10 +360,11 @@ fn scan_file(
         db.conn.last_insert_rowid()
     };
 
-    if let Some((cover, accent)) = save_cover(tag, path) {
+    if let Some(cover) = save_cover(tag, path) {
         db.conn.execute(
-            "UPDATE songs SET cover_path = ?1, accent = ?2 WHERE id = ?3",
-            params![cover, accent, song_id],
+            "UPDATE songs SET cover_path = ?1, accent = ?2, palette = ?3, palette_meta = ?4
+             WHERE id = ?5",
+            params![cover.path, cover.accent, cover.palette, cover.meta, song_id],
         )?;
     }
 

@@ -16,6 +16,12 @@ pub struct Song {
     pub album_artists: Vec<String>,
     pub cover_path: Option<String>,
     pub accent: Option<String>,
+    /// The six cover swatches, comma separated: Vibrant, LightVibrant,
+    /// DarkVibrant, Muted, LightMuted, DarkMuted.
+    pub palette: Option<String>,
+    /// Median luma, neutral share and per-slot coverage for `palette`, encoded
+    /// by `nari_core::palette::encode_meta`.
+    pub palette_meta: Option<String>,
     pub genres: Vec<String>,
     pub duration_secs: f64,
     pub track_number: Option<i64>,

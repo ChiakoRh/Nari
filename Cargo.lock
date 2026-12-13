@@ -1015,6 +1015,7 @@ dependencies = [
  "log",
  "nari-ipc",
  "notify",
+ "palette_extract",
  "reqwest",
  "rusqlite",
  "serde",
@@ -1167,6 +1168,12 @@ dependencies = [
  "pkg-config",
  "vcpkg",
 ]
+
+[[package]]
+name = "palette_extract"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37152de66c36e76d4637af2a51310ede2c0e42b80357fa517bf1b595b56489a4"
 
 [[package]]
 name = "paste"
@@ -1610,7 +1617,10 @@ dependencies = [
 name = "spikes"
 version = "0.1.0"
 dependencies = [
+ "image",
  "libmpv2",
+ "nari-core",
+ "palette_extract",
  "ryuko",
 ]
 

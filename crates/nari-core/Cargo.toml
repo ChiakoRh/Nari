@@ -23,6 +23,7 @@ walkdir = { workspace = true }
 reqwest = { workspace = true }
 libmpv2 = { workspace = true }
 notify = "8"
+palette_extract = "0.1.0"
 
 # winreg reads the Windows proxy registry settings; other platforms have no
 # equivalent, so it must not even be a dependency there.

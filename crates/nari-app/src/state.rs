@@ -591,6 +591,10 @@ pub struct State {
     pub history_most_played: bool,
 
     pub accent: Option<(u8, u8, u8)>,
+    /// The playing cover's six swatches, when it has them.
+    pub palette: Option<nari_core::palette::Swatches>,
+    /// Median luma, neutral share and coverage measured with those swatches.
+    pub palette_meta: Option<nari_core::palette::Meta>,
     /// Accent, mode, variant and style the palette was last built for; see
     /// `theme::apply_accent`.
     pub accent_applied: crate::theme::Applied,
@@ -766,6 +770,8 @@ impl Default for State {
             tile_order: TileOrder::Name,
             history_most_played: false,
             accent: None,
+            palette: None,
+            palette_meta: None,
             accent_applied: None,
             toasts: Vec::new(),
             notifications: Vec::new(),
@@ -843,6 +849,20 @@ mod prefs;
 mod update;
 
 impl State {
+    /// The room and control colours for the current track, from the six-role
+    /// rule. A cover stored before the rule existed has no measurements, so the
+    /// single accent stands in until the backfill job reaches its row.
+    pub fn theme_spec(&self) -> Option<crate::theme::ThemeSpec> {
+        use nari_core::palette;
+        if let (Some(swatches), Some(meta)) = (self.palette, self.palette_meta) {
+            let analysis = palette::Analysis { swatches, meta };
+            if let Some(spec) = crate::theme::ThemeSpec::from_roles(palette::roles(&analysis)) {
+                return Some(spec);
+            }
+        }
+        self.accent.map(crate::theme::ThemeSpec::from_accent)
+    }
+
     /// Runs a write against the shared connection and reports a failure. The
     /// interface has already drawn the change, so a silent error would leave
     /// the screen claiming something the database never stored.
@@ -931,6 +951,8 @@ mod tests {
             album_artists: Vec::new(),
             cover_path: Some("C:/cache/cover.png".to_string()),
             accent: None,
+            palette: None,
+            palette_meta: None,
             genres: Vec::new(),
             duration_secs: 1.0,
             track_number: None,
