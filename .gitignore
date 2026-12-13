@@ -29,6 +29,7 @@ Thumbs.db
 
 # Working screenshots from a session, not the ones the README uses
 /screenshots/todo/
+/screenshots/audit/
 
 # Local agent notes, kept on disk but not published
 /AGENTS.md

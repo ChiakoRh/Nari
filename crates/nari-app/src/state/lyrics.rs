@@ -26,13 +26,22 @@ impl State {
             if self.lyrics_for != Some(id) {
                 self.lyrics_for = Some(id);
                 self.clear_lyrics_alt();
-                self.lyrics = nari_core::lyrics::lyrics_for(
-                    std::path::Path::new(&path),
-                    &title,
-                    artist.as_deref().unwrap_or(""),
-                    album.as_deref(),
-                    duration,
-                );
+                // The sidecar is on disk, so it is read here; the network
+                // fallback would block the frame for a whole request.
+                self.lyrics = nari_core::lyrics::local_lyrics(std::path::Path::new(&path));
+                self.lyrics_log.clear();
+                if self.lyrics.is_none() {
+                    self.lyrics_rx = Some(crate::state::Job::spawn(move || {
+                        let (lyrics, log) = nari_core::lyrics::lyrics_for_logged(
+                            std::path::Path::new(&path),
+                            &title,
+                            artist.as_deref().unwrap_or(""),
+                            album.as_deref(),
+                            duration,
+                        );
+                        (id, lyrics, log)
+                    }));
+                }
             }
         }
     }

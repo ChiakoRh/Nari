@@ -18,6 +18,25 @@ pub fn page(ui: &mut Ui, state: &mut State) {
     });
 
     section(ui, "Audio", icons::VOLUME_2, |ui| {
+        let modes = ["Smart", "Plain"];
+        let mut shuffle_mode = if state.settings.shuffle_mode == "Plain" {
+            1
+        } else {
+            0
+        };
+        if select_option(
+            ui,
+            "shuffle-mode",
+            "Shuffle",
+            "Smart keeps recently played songs out of the first half of a reshuffle.",
+            &modes,
+            &mut shuffle_mode,
+        ) {
+            state.settings.shuffle_mode = modes[shuffle_mode as usize].to_string();
+            state.save_settings();
+        }
+        divider(ui);
+
         let mut volume = state.volume as f32;
         if slider_option(
             ui,

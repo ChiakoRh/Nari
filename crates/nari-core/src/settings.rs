@@ -170,6 +170,9 @@ pub struct Settings {
     pub fade_playback: bool,
     pub repeat: RepeatMode,
     pub shuffle: bool,
+    /// `Smart` sinks songs played lately to the end; `Plain` is a blind
+    /// shuffle. The transport and the Queue page both follow this.
+    pub shuffle_mode: String,
     pub default_page: String,
     pub seek_interval_secs: f32,
     pub show_remaining_time: bool,
@@ -254,6 +257,7 @@ impl Default for Settings {
             fade_playback: false,
             repeat: RepeatMode::Off,
             shuffle: false,
+            shuffle_mode: "Smart".to_string(),
             default_page: "Home".to_string(),
             seek_interval_secs: 5.0,
             show_remaining_time: false,

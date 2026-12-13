@@ -220,6 +220,13 @@ pub fn after_lyrics(ui: &mut Ui, state: &mut State) {
             state.play_from(&ids, id);
         }
     }
+    if let Ok(seconds) = std::env::var("NARI_SEEK") {
+        if state.frame == 8 {
+            if let Ok(seconds) = seconds.parse::<f64>() {
+                state.seek_to(seconds);
+            }
+        }
+    }
     if let Some(accent) = aids.accent {
         state.accent = accent;
     }

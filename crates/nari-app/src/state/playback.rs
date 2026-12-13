@@ -12,10 +12,42 @@ impl State {
         };
         let _ = player.poll();
         let status: PlaybackStatus = player.status();
+        let playlist_pos = player.playlist_position();
         self.position = status.position_secs;
         self.duration = status.duration_secs;
         self.playing = matches!(status.state, PlayerState::Playing);
         self.now_path = status.path;
+        // mpv moves its playlist on its own when a track ends, so the queue
+        // index has to follow the entry that is actually playing. Without this,
+        // next and previous start from where playback began. The playlist
+        // position is exact; the path is only a fallback for a queue that mpv
+        // has not reported yet, and it cannot tell two copies of one song apart.
+        if let Some(index) = playlist_pos {
+            if index < self.queue.entries().len() {
+                self.queue.set_position(index);
+            }
+        } else if let Some(index) = self
+            .now_path
+            .as_deref()
+            .and_then(|path| self.queue.index_of(path))
+        {
+            self.queue.set_position(index);
+        }
+        // The smart-shuffle memory is written here rather than on skip, because
+        // a track that ends on its own counts as played too.
+        if self.queue.is_shuffled() {
+            if let Some(entry) = self.queue.entries().get(self.queue.position()) {
+                let song_id = entry.song_id;
+                if self.shuffle_recorded != Some(song_id) {
+                    self.shuffle_recorded = Some(song_id);
+                    let queue_id = self.queue.id().to_string();
+                    self.write(
+                        |db| nari_core::queue::remember_played(db, &queue_id, song_id),
+                        "remember the shuffle",
+                    );
+                }
+            }
+        }
         // mpv reports no duration for a moment after a load starts; the library
         // row already knows it, so the bar does not flash 0:00.
         if self.duration <= 0.0 {
@@ -231,7 +263,35 @@ impl State {
         if self.queue.is_shuffled() {
             self.queue.unshuffle();
         } else {
+            self.shuffle_now();
+            return;
+        }
+        self.apply_queue();
+    }
+
+    /// Smart shuffle: songs played lately or skipped sink to the end, so a
+    /// reshuffle does not replay the last hour. Without a database the plain
+    /// shuffle is still useful.
+    pub fn shuffle_now(&mut self) {
+        if self.settings.shuffle_mode != "Smart" {
             self.queue.shuffle();
+            self.apply_queue();
+            return;
+        }
+        let ids: Vec<i64> = self
+            .queue
+            .entries()
+            .iter()
+            .map(|entry| entry.song_id)
+            .collect();
+        let queue_id = self.queue.id().to_string();
+        let order = self
+            .db
+            .as_ref()
+            .and_then(|db| nari_core::queue::smart_order(db, &ids, &queue_id).ok());
+        match order {
+            Some(order) if !order.is_empty() => self.queue.shuffle_with(&order),
+            _ => self.queue.shuffle(),
         }
         self.apply_queue();
     }

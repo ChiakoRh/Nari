@@ -341,7 +341,9 @@ pub fn smart_songs(db: &Database, rules: &[crate::smart::Rule]) -> Result<Vec<So
         let clause = match (rule.field, rule.op) {
             (Field::Title, Op::Contains) => " AND s.title LIKE '%' || ? || '%'",
             (Field::Title, Op::Is) => " AND s.title_ci = lower(?)",
-            (Field::Title, Op::AtLeast | Op::AtMost) => "",
+            // A title has no numeric order, so these match nothing instead of
+            // dropping the rule and matching every song.
+            (Field::Title, Op::AtLeast | Op::AtMost) => " AND 0",
             (Field::Artist, Op::Contains) => {
                 " AND EXISTS (SELECT 1 FROM artists_songs xa
                    JOIN artists x ON x.id = xa.artist_id
@@ -389,7 +391,9 @@ pub fn smart_songs(db: &Database, rules: &[crate::smart::Rule]) -> Result<Vec<So
             _ => " AND 0",
         };
         sql.push_str(clause);
-        if !clause.is_empty() {
+        // Only a clause with a placeholder may bind a value; binding one extra
+        // made the whole playlist fail with a parameter count error.
+        if clause.contains('?') {
             values.push(rule.value.clone());
         }
     }
@@ -445,6 +449,15 @@ mod smart_tests {
         let songs = smart_songs(&db, &[rule(Field::Year, Op::AtMost, "1958")]).unwrap();
         assert_eq!(songs.len(), 1);
         assert_eq!(songs[0].title, "Blue Train");
+    }
+
+    /// A rule the field cannot express used to bind one parameter too many,
+    /// so the whole playlist failed instead of matching nothing.
+    #[test]
+    fn an_impossible_rule_matches_nothing_instead_of_failing() {
+        let db = seeded("impossible");
+        let songs = smart_songs(&db, &[rule(Field::Title, Op::AtLeast, "A")]).unwrap();
+        assert!(songs.is_empty());
     }
 
     #[test]

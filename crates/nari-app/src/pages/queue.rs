@@ -45,8 +45,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             ui.heading("Queue", 1);
             ui.spacer();
             if ui.button("Shuffle", ButtonOpts::new().icon(icons::SHUFFLE)) {
-                state.queue.shuffle();
-                state.apply_queue();
+                state.shuffle_now();
                 state.toast("Queue shuffled");
             }
             if ui.button("Clear", ButtonOpts::new().icon(icons::TRASH_2)) {
@@ -191,12 +190,24 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             if index > 0 {
                 state.queue.move_entry(index, index - 1);
             }
+            state.apply_queue();
         }
         if let Some(index) = move_down {
-            state.queue.move_entry(index, index + 1);
+            if index + 1 < entries.len() {
+                state.queue.move_entry(index, index + 1);
+            }
+            state.apply_queue();
         }
         if let Some(index) = remove {
+            // Removing the playing track has to move the playhead too, or the
+            // queue index would point at a song that is no longer in the list.
+            let playing = index == state.queue.position();
             state.queue.remove(index);
+            if playing {
+                let last = state.queue.entries().len().saturating_sub(1);
+                state.queue.set_position(state.queue.position().min(last));
+            }
+            state.apply_queue();
         }
         if let Some(index) = play {
             if let Some(player) = state.player.as_ref() {

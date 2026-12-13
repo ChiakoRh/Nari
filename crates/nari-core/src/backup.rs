@@ -26,7 +26,13 @@ fn copy_folder(from: &Path, to: &Path) -> Result<()> {
 pub fn export_from(database: &Path, covers: &Path, parent: &Path) -> Result<PathBuf> {
     let target = parent.join(format!("Nari backup {}", now_secs()));
     std::fs::create_dir_all(&target)?;
-    std::fs::copy(database, target.join("nari.db"))?;
+    // The database runs in WAL mode, so a plain file copy misses everything
+    // still sitting in the write-ahead log. SQLite makes the copy itself
+    // through VACUUM INTO, which writes one consistent snapshot.
+    let snapshot = target.join("nari.db");
+    let conn = rusqlite::Connection::open(database)?;
+    conn.execute("VACUUM INTO ?1", [snapshot.to_string_lossy().to_string()])?;
+    drop(conn);
     if covers.is_dir() {
         copy_folder(covers, &target.join("covers"))?;
     }
@@ -107,14 +113,32 @@ mod tests {
         let root = scratch("roundtrip");
         let database = root.join("nari.db");
         let covers = root.join("covers");
-        std::fs::write(&database, b"database").unwrap();
         std::fs::create_dir_all(&covers).unwrap();
         std::fs::write(covers.join("a.jpg"), b"cover").unwrap();
+
+        // A real database, because the export is made by SQLite rather than by
+        // copying the file: that is what keeps a WAL write from going missing.
+        {
+            let db = crate::Database::open_at(&database).unwrap();
+            db.conn
+                .execute(
+                    "INSERT INTO music_folders
+                       (path, name, is_blacklisted_updated_at, created_at, updated_at)
+                     VALUES ('C:/music', 'music', 1, 1, 1)",
+                    [],
+                )
+                .unwrap();
+        }
 
         let parent = root.join("export");
         std::fs::create_dir_all(&parent).unwrap();
         let bundle = export_from(&database, &covers, &parent).unwrap();
-        assert_eq!(std::fs::read(bundle.join("nari.db")).unwrap(), b"database");
+        let exported = crate::Database::open_at(&bundle.join("nari.db")).unwrap();
+        let folders: i64 = exported
+            .conn
+            .query_row("SELECT count(*) FROM music_folders", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(folders, 1);
         assert_eq!(
             std::fs::read(bundle.join("covers").join("a.jpg")).unwrap(),
             b"cover"

@@ -109,9 +109,12 @@ fn quick_tile(ui: &mut Ui, state: &mut State, song: &Song, ids: &[i64]) {
             .id(format!("home-quick-{song_id}"))
             .hoverable(true)
             .width(Size::Px(TILE))
+            // The cover used to reach the card border; the explicit padding
+            // keeps the artwork inside the frame at every density.
+            .pad_xy(8.0, 8.0)
             .gap(6.0),
         |ui| {
-            cover(ui, texture, TILE - 20.0, 10.0);
+            cover(ui, texture, TILE - 32.0, 8.0);
             ui.row(BoxOpts::new().width(Size::Fill).gap(6.0), |ui| {
                 if ui.link(&title) {
                     play_clicked = true;

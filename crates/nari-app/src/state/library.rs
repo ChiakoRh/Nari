@@ -584,8 +584,12 @@ impl State {
         let mut roots: Vec<String> = Vec::new();
         for path in &pending {
             let path = path.to_string_lossy().to_lowercase();
+            // A path comparison rather than a string prefix: `C:\\Music2\\` must
+            // not count as inside `C:\\Music\\`.
+            let changed = std::path::Path::new(&path);
             let root = self.library.folders.iter().find(|folder| {
-                !folder.is_blacklisted && path.starts_with(&folder.path.to_lowercase())
+                !folder.is_blacklisted
+                    && changed.starts_with(std::path::Path::new(&folder.path.to_lowercase()))
             });
             if let Some(folder) = root {
                 if !roots.contains(&folder.path) {
@@ -754,18 +758,31 @@ impl State {
         }
         if let Some(job) = &self.lyrics_rx {
             match job.poll() {
-                Some(Ok((song_id, lyrics))) => {
+                Some(Ok((song_id, lyrics, log))) => {
                     self.lyrics_rx = None;
-                    self.lyrics_for = Some(song_id);
-                    self.lyrics = lyrics;
-                    if self.lyrics.is_none() {
-                        self.toast("No online lyrics found");
-                    } else {
-                        self.toast("Lyrics loaded");
+                    // A lookup that lands after the track changed belongs to
+                    // the song that is no longer playing, and reporting it would
+                    // put another track's failure on screen.
+                    if self.now_playing().map(|song| song.id) == Some(song_id) {
+                        self.lyrics_for = Some(song_id);
+                        self.lyrics = lyrics;
+                        self.lyrics_log = log;
+                        if self.lyrics.is_none() {
+                            self.toast("No online lyrics found");
+                        } else {
+                            self.toast("Lyrics loaded");
+                        }
                     }
                 }
                 None => {}
-                Some(Err(())) => self.lyrics_rx = None,
+                Some(Err(())) => {
+                    self.lyrics_rx = None;
+                    // The page asks again on the next frame while `lyrics_for`
+                    // is unset, so a lookup that dies must still book its song
+                    // as tried or the thread is respawned every frame.
+                    self.lyrics_for = self.now_playing().map(|song| song.id);
+                    self.lyrics_log = vec!["the lyrics lookup thread failed".to_string()];
+                }
             }
         }
         let mut messages: Vec<String> = Vec::new();

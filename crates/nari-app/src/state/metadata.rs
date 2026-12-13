@@ -95,18 +95,20 @@ impl State {
     /// request runs off the UI thread; `poll_jobs` puts the result in place.
     pub fn fetch_lyrics_online(&mut self) {
         let Some(song) = self.now_playing().cloned() else {
+            self.toast("Play a song before searching for its lyrics");
             return;
         };
         self.toast("Searching lyrics…");
+        self.lyrics_log.clear();
         self.lyrics_rx = Some(Job::spawn(move || {
-            let lyrics = nari_core::lyrics::lyrics_for(
+            let (lyrics, log) = nari_core::lyrics::lyrics_for_logged(
                 std::path::Path::new(&song.path),
                 &song.title,
                 song.artists.first().map(String::as_str).unwrap_or(""),
                 song.album.as_deref(),
                 song.duration_secs,
             );
-            (song.id, lyrics)
+            (song.id, lyrics, log)
         }));
     }
 

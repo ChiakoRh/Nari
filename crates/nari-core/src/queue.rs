@@ -58,6 +58,12 @@ impl Queue {
         self.shuffled
     }
 
+    /// Identifies this queue in `shuffle_history`, so a new queue starts with
+    /// a clean smart-shuffle memory.
+    pub fn id(&self) -> &str {
+        &self.queue_id
+    }
+
     pub fn repeat(&self) -> RepeatMode {
         self.repeat
     }
@@ -76,6 +82,12 @@ impl Queue {
 
     pub fn current(&self) -> Option<&QueueEntry> {
         self.entries.get(self.position)
+    }
+
+    /// The entry that holds `path`, so the app can follow mpv when a track
+    /// ends on its own.
+    pub fn index_of(&self, path: &str) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.path == path)
     }
 
     pub fn set_position(&mut self, index: usize) {
@@ -193,6 +205,36 @@ impl Queue {
         self.shuffled = true;
     }
 
+    /// Shuffle that follows a playlist given by `smart_order`: the current
+    /// song stays in place and the rest takes the order it was handed.
+    pub fn shuffle_with(&mut self, order: &[i64]) {
+        if self.entries.is_empty() {
+            return;
+        }
+        let current = self.entries.get(self.position).cloned();
+        let mut rest: Vec<QueueEntry> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != self.position)
+            .map(|(_, entry)| entry.clone())
+            .collect();
+        let rank = |entry: &QueueEntry| {
+            order
+                .iter()
+                .position(|id| *id == entry.song_id)
+                .unwrap_or(usize::MAX)
+        };
+        rest.sort_by_key(rank);
+        if let Some(current) = current {
+            self.entries = std::iter::once(current).chain(rest).collect();
+        } else {
+            self.entries = rest;
+        }
+        self.position = 0;
+        self.shuffled = true;
+    }
+
     pub fn unshuffle(&mut self) {
         if self.unshuffled.is_empty() {
             return;
@@ -262,6 +304,11 @@ pub fn reorder_moves(from: &[i64], to: &[i64]) -> Option<Vec<(usize, usize)>> {
 /// ago, so a reshuffle does not repeat the last hour. Falls back to the full
 /// set when everything is filtered out.
 pub fn smart_order(db: &Database, song_ids: &[i64], queue_id: &str) -> Result<Vec<i64>> {
+    // Every queue gets its own id, so the table would grow forever otherwise.
+    db.conn.execute(
+        "DELETE FROM shuffle_history WHERE played_at < ?1",
+        params![now_secs() - 30 * 24 * 3600],
+    )?;
     let mut fresh = Vec::new();
     let mut stale = Vec::new();
     for id in song_ids {
@@ -302,6 +349,42 @@ pub fn remember_played(db: &Database, queue_id: &str, song_id: i64) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reported defect: playback started on track 4, mpv moved on to 10,
+    /// and next stepped to 5 because the queue never followed.
+    #[test]
+    fn position_follows_the_file_that_is_playing() {
+        let mut queue = Queue::new();
+        queue.load((1..=12).map(entry).collect(), 3);
+        assert_eq!(queue.position(), 3);
+        let path = entry(10).path;
+        let index = queue.index_of(&path).expect("track 10 in the queue");
+        queue.set_position(index);
+        assert_eq!(queue.position(), 9);
+        assert_eq!(queue.next_index(), Some(10));
+        assert_eq!(queue.previous_index(), Some(8));
+    }
+
+    /// Smart shuffle hands over an order with the least recently played songs
+    /// first; the queue has to follow it and keep the playing song at the top.
+    #[test]
+    fn shuffle_with_follows_the_handed_order() {
+        let mut queue = Queue::new();
+        queue.load((1..=5).map(entry).collect(), 2);
+        queue.shuffle_with(&[4, 1, 5, 2]);
+        let ids: Vec<i64> = queue.entries().iter().map(|entry| entry.song_id).collect();
+        assert_eq!(ids, vec![3, 4, 1, 5, 2]);
+        assert_eq!(queue.position(), 0);
+        assert!(queue.is_shuffled());
+    }
+
+    #[test]
+    fn an_unknown_path_leaves_the_position_alone() {
+        let mut queue = Queue::new();
+        queue.load((1..=3).map(entry).collect(), 1);
+        assert_eq!(queue.index_of("9.flac"), None);
+        assert_eq!(queue.position(), 1);
+    }
 
     #[test]
     fn reorder_moves_turn_one_order_into_another() {

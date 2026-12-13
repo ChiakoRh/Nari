@@ -511,6 +511,9 @@ impl Fade {
     }
 }
 
+/// The answer to one lyrics lookup: the song, the lines and the steps it took.
+pub type LyricsLookup = (i64, Option<Lyrics>, Vec<String>);
+
 pub struct State {
     pub page: Page,
     pub back: Vec<Page>,
@@ -533,6 +536,9 @@ pub struct State {
     /// reshuffle can be sent as moves instead of a reload, which would start
     /// the playing track again from zero.
     pub mpv_order: Vec<i64>,
+    /// Song the smart-shuffle memory already holds, so one track is written
+    /// once even though the status is synced every frame.
+    pub shuffle_recorded: Option<i64>,
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
@@ -597,7 +603,9 @@ pub struct State {
     pub stats: Option<StatsData>,
     stats_at: std::time::Instant,
     /// A network lyrics lookup started from the Lyrics page.
-    pub lyrics_rx: Option<Job<(i64, Option<Lyrics>)>>,
+    /// One entry per lookup, so a failed lyric search explains itself.
+    pub lyrics_log: Vec<String>,
+    pub lyrics_rx: Option<Job<LyricsLookup>>,
     /// A metadata lookup started from the song edit page.
     pub metadata_rx: Option<Job<(i64, Vec<nari_core::metadata::Candidate>)>>,
     /// Song the metadata dialog belongs to; the candidates are its result.
@@ -717,6 +725,7 @@ impl Default for State {
             discord: crate::discord::Discord::start(),
             queue: Queue::new(),
             mpv_order: Vec::new(),
+            shuffle_recorded: None,
             playing: false,
             position: 0.0,
             duration: 0.0,
@@ -765,6 +774,7 @@ impl Default for State {
             lyrics_for: None,
             stats: None,
             stats_at: std::time::Instant::now(),
+            lyrics_log: Vec::new(),
             lyrics_rx: None,
             metadata_rx: None,
             metadata_for: None,

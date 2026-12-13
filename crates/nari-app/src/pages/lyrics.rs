@@ -16,6 +16,38 @@ use crate::widgets::{cover, empty};
 const LINE_HEIGHT: f32 = 52.0;
 const LYRIC_SCALE: f32 = 1.45;
 
+/// The thin bar under the active line. The painter runs after layout, so the
+/// fraction is captured by value rather than read from the state again.
+fn lyric_progress(ui: &mut Ui, fraction: f32) {
+    const WIDTH: f32 = 180.0;
+    const HEIGHT: f32 = 3.0;
+    let track = ryuko::Color::token(ryuko::Token::SurfaceRaised);
+    let filled = ryuko::Color::token(ryuko::Token::Accent);
+    ui.canvas(
+        "lyric-progress",
+        Size::Px(WIDTH),
+        Size::Px(HEIGHT + 4.0),
+        ryuko::CanvasOpts::new(),
+        move |canvas| {
+            let area = canvas.rect();
+            let bar = ryuko::Rect {
+                x: area.x,
+                y: area.y + (area.h - HEIGHT) / 2.0,
+                w: area.w,
+                h: HEIGHT,
+            };
+            canvas.fill_rect(bar, HEIGHT / 2.0, track);
+            if fraction > 0.0 {
+                let done = ryuko::Rect {
+                    w: (bar.w * fraction).max(HEIGHT),
+                    ..bar
+                };
+                canvas.fill_rect(done, HEIGHT / 2.0, filled);
+            }
+        },
+    );
+}
+
 pub fn page(ui: &mut Ui, state: &mut State) {
     let Some(song) = state.now_playing().cloned() else {
         frame(ui, |ui| {
@@ -45,18 +77,20 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                     ui.muted(album);
                 }
             });
-            if ui.button("Now playing", ButtonOpts::new().icon(icons::MAXIMIZE_2)) {
+            // A long song title used to squeeze these into "No…", "Edi…" and
+            // "Ti…", so they are glyphs with a tooltip instead of labels.
+            if ui.icon_button(icons::MAXIMIZE_2, ButtonOpts::new().tooltip("Now playing")) {
                 state.navigate(crate::state::Page::Fullscreen);
             }
             if state.lyrics_edit.is_none()
-                && ui.button("Edit lyrics", ButtonOpts::new().icon(icons::PENCIL))
+                && ui.icon_button(icons::PENCIL, ButtonOpts::new().tooltip("Edit lyrics"))
             {
                 state.begin_lyrics_edit();
             }
-            if ui.button(
-                "Timing",
+            if ui.icon_button(
+                icons::CLOCK,
                 ButtonOpts::new()
-                    .icon(icons::CLOCK)
+                    .tooltip("Timing")
                     .selected(state.lyrics_timing),
             ) {
                 state.lyrics_timing = !state.lyrics_timing;
@@ -201,6 +235,17 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                                     ui.column(BoxOpts::new().gap(2.0), |ui| {
                                         if is_active {
                                             ui.heading(&line.text, 2);
+                                            // How far this line has played, the
+                                            // way Nora marks the line on screen.
+                                            let next = lyrics
+                                                .lines
+                                                .get(index + 1)
+                                                .map(|line| line.time_ms)
+                                                .unwrap_or(line.time_ms + 4_000);
+                                            let span = (next - line.time_ms).max(1) as f32;
+                                            let done = ((position_ms - line.time_ms) as f32 / span)
+                                                .clamp(0.0, 1.0);
+                                            lyric_progress(ui, done);
                                         } else if ui.button(
                                             &line.text,
                                             ButtonOpts::new().variant(ButtonVariant::Ghost),
@@ -243,6 +288,12 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                         .icon(icons::GLOBE),
                 ) {
                     state.fetch_lyrics_online();
+                }
+                if !state.lyrics_log.is_empty() {
+                    ui.heading("Last search", 4);
+                    for line in state.lyrics_log.iter().take(12) {
+                        ui.muted(line);
+                    }
                 }
             }
         }

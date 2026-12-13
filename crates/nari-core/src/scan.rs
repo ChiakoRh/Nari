@@ -510,7 +510,9 @@ pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<Sc
         return Ok(ScanSummary::default());
     }
     let mut summary = ScanSummary::default();
-    let mut seen: Vec<String> = Vec::new();
+    // Compared once per file when the deleted rows are swept, so a set keeps a
+    // large folder linear instead of quadratic.
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     // A library written by an older parser must be read again, even though
     // the files themselves did not change.
@@ -536,7 +538,7 @@ pub fn scan_folder(db: &Database, root: &Path, extensions: &[&str]) -> Result<Sc
             continue;
         }
         let file_size = entry.metadata()?.len();
-        seen.push(path.to_string_lossy().to_string());
+        seen.insert(path.to_string_lossy().to_string());
         // A song whose artwork file vanished must be read again even when the
         // audio itself is unchanged, or the cover stays missing for good.
         let force = stale || repair.iter().any(|known| Path::new(known) == path);
