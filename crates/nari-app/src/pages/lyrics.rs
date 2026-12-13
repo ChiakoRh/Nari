@@ -15,25 +15,33 @@ use crate::widgets::{cover, empty};
 /// body size even before it becomes the active heading.
 const LINE_HEIGHT: f32 = 52.0;
 const LYRIC_SCALE: f32 = 1.45;
+/// The row the progress bar sits in. Every line carries one, used or not, so
+/// moving the highlight never shifts the list.
+const BAR_ROW: f32 = 7.0;
 
 /// The thin bar under the active line. The painter runs after layout, so the
 /// fraction is captured by value rather than read from the state again.
-fn lyric_progress(ui: &mut Ui, fraction: f32) {
-    const WIDTH: f32 = 180.0;
+/// The bar under the active line. It spans the full list width and paints a
+/// short rule in the middle, so it lands centred under the line above it.
+fn lyric_progress(ui: &mut Ui, fraction: Option<f32>) {
+    const BAR: f32 = 180.0;
     const HEIGHT: f32 = 3.0;
     let track = ryuko::Color::token(ryuko::Token::SurfaceRaised);
     let filled = ryuko::Color::token(ryuko::Token::Accent);
     ui.canvas(
         "lyric-progress",
-        Size::Px(WIDTH),
-        Size::Px(HEIGHT + 4.0),
+        Size::Fill,
+        Size::Px(BAR_ROW),
         ryuko::CanvasOpts::new(),
         move |canvas| {
+            let Some(fraction) = fraction else {
+                return;
+            };
             let area = canvas.rect();
             let bar = ryuko::Rect {
-                x: area.x,
+                x: area.x + (area.w - BAR).max(0.0) / 2.0,
                 y: area.y + (area.h - HEIGHT) / 2.0,
-                w: area.w,
+                w: BAR.min(area.w),
                 h: HEIGHT,
             };
             canvas.fill_rect(bar, HEIGHT / 2.0, track);
@@ -204,6 +212,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                     LINE_HEIGHT
                 };
                 let mut tops: Vec<f32> = Vec::with_capacity(lyrics.lines.len());
+                let mut cursor = 0.0_f32;
                 // Lyrics are read from a metre away, not scanned like a table.
                 // The scale covers the whole list, then goes back for the rest
                 // of the page, which was already laid out.
@@ -215,50 +224,65 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                         .gap(2.0),
                     |ui| {
                         for (index, line) in lyrics.lines.iter().enumerate() {
-                            tops.push(index as f32 * row_height);
                             let is_active = active == Some(index);
                             let translation = alt
                                 .as_ref()
                                 .and_then(|rows| rows.get(index))
                                 .map(String::as_str)
                                 .filter(|row| !row.is_empty());
+                            // A timed gap is an empty line; a full row leaves a
+                            // hole between stanzas, and a widget with no label
+                            // draws a button-shaped blob, so it gets a short
+                            // blank row and nothing else.
+                            let gap = line.text.trim().is_empty() && translation.is_none();
+                            let height = if gap { LINE_HEIGHT * 0.4 } else { row_height };
+                            let progress = if is_active && !gap {
+                                let next = lyrics
+                                    .lines
+                                    .get(index + 1)
+                                    .map(|line| line.time_ms)
+                                    .unwrap_or(line.time_ms + 4_000);
+                                let span = (next - line.time_ms).max(1) as f32;
+                                Some(((position_ms - line.time_ms) as f32 / span).clamp(0.0, 1.0))
+                            } else {
+                                None
+                            };
+                            tops.push(cursor);
+                            cursor += height + BAR_ROW;
                             let mut seek = None;
                             ui.row(
-                                BoxOpts::new()
-                                    .width(Size::Fill)
-                                    .height(Size::Px(row_height)),
+                                BoxOpts::new().width(Size::Fill).height(Size::Px(height)),
                                 |ui| {
                                     // Nari centres the words under the header,
                                     // the way Nora does; two spacers split the
                                     // spare width evenly.
                                     ui.spacer();
                                     ui.column(BoxOpts::new().gap(2.0), |ui| {
-                                        if is_active {
-                                            ui.heading(&line.text, 2);
-                                            // How far this line has played, the
-                                            // way Nora marks the line on screen.
-                                            let next = lyrics
-                                                .lines
-                                                .get(index + 1)
-                                                .map(|line| line.time_ms)
-                                                .unwrap_or(line.time_ms + 4_000);
-                                            let span = (next - line.time_ms).max(1) as f32;
-                                            let done = ((position_ms - line.time_ms) as f32 / span)
-                                                .clamp(0.0, 1.0);
-                                            lyric_progress(ui, done);
-                                        } else if ui.button(
-                                            &line.text,
-                                            ButtonOpts::new().variant(ButtonVariant::Ghost),
-                                        ) {
-                                            seek = Some(line.time_ms);
-                                        }
-                                        if let Some(row) = translation {
-                                            ui.muted(row);
-                                        }
+                                        // Two lines can carry the same words;
+                                        // without the index their ids collide
+                                        // and hovering one lights both.
+                                        ui.with_id_int(index as i32, |ui| {
+                                            if gap {
+                                            } else if is_active {
+                                                ui.heading(&line.text, 2);
+                                            } else if ui.button(
+                                                &line.text,
+                                                ButtonOpts::new().variant(ButtonVariant::Ghost),
+                                            ) {
+                                                seek = Some(line.time_ms);
+                                            }
+                                            if let Some(row) = translation {
+                                                ui.muted(row);
+                                            }
+                                        });
                                     });
                                     ui.spacer();
                                 },
                             );
+                            // The bar owns a full-width row of its own, so it is
+                            // centred on the line by the list itself instead of
+                            // hanging off the text's left edge.
+                            lyric_progress(ui, progress);
                             if let Some(time_ms) = seek {
                                 if time_ms >= 0 {
                                     state.seek_to(time_ms as f64 / 1000.0);
