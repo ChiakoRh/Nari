@@ -2,7 +2,7 @@
 
 //! The lyrics page: synced `.lrc` lines that follow playback and seek on click.
 
-use ryuko::{icons, BoxOpts, ButtonOpts, ButtonVariant, PopoverOpts, ScrollOpts, Size, Ui};
+use ryuko::{icons, BoxOpts, ButtonOpts, ButtonVariant, ScrollOpts, Size, Ui};
 
 use crate::pages::frame;
 use crate::state::State;
@@ -113,21 +113,13 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             .as_ref()
             .is_some_and(|lyrics| !lyrics.is_empty())
         {
-            let mut chosen_target: Option<String> = None;
             ui.row(BoxOpts::new().width(Size::Fill).gap(8.0), |ui| {
+                // One click, one language: the list of targets was longer than
+                // the window and spilled out of its own menu.
                 if ui.button("Translate", ButtonOpts::new().icon(icons::GLOBE)) {
-                    ui.popover_toggle("lyrics-lang");
+                    state.lyrics_target = "en".to_string();
+                    state.request_lyrics_alt(false);
                 }
-                ui.popover("lyrics-lang", PopoverOpts::new().width(180.0), |ui| {
-                    for (name, code) in nari_core::lyrics::TRANSLATE_TARGETS {
-                        if ui.button(
-                            name,
-                            ButtonOpts::new().selected(state.lyrics_target == *code),
-                        ) {
-                            chosen_target = Some((*code).to_string());
-                        }
-                    }
-                });
                 if ui.button("Romanize", ButtonOpts::new().icon(icons::TYPE)) {
                     state.request_lyrics_alt(true);
                 }
@@ -141,11 +133,6 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                     }
                 }
             });
-            if let Some(code) = chosen_target {
-                state.lyrics_target = code;
-                ui.popover_close("lyrics-lang");
-                state.request_lyrics_alt(false);
-            }
         }
 
         if state.lyrics_timing {
@@ -204,13 +191,6 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             Some(lyrics) if !lyrics.is_empty() => {
                 let active = lyrics.active_index(position_ms);
                 let alt = state.lyrics_alt.clone();
-                // The aid line doubles the row height; the scroll target is
-                // computed from the same figure so the jump stays on the line.
-                let row_height = if alt.is_some() {
-                    LINE_HEIGHT * 2.0
-                } else {
-                    LINE_HEIGHT
-                };
                 let mut tops: Vec<f32> = Vec::with_capacity(lyrics.lines.len());
                 let mut cursor = 0.0_f32;
                 // Lyrics are read from a metre away, not scanned like a table.
@@ -235,7 +215,6 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                             // draws a button-shaped blob, so it gets a short
                             // blank row and nothing else.
                             let gap = line.text.trim().is_empty() && translation.is_none();
-                            let height = if gap { LINE_HEIGHT * 0.4 } else { row_height };
                             let progress = if is_active && !gap {
                                 let next = lyrics
                                     .lines
@@ -248,11 +227,22 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                                 None
                             };
                             tops.push(cursor);
-                            cursor += height + BAR_ROW;
                             let mut seek = None;
-                            ui.row(
-                                BoxOpts::new().width(Size::Fill).height(Size::Px(height)),
-                                |ui| {
+                            // The row is sized by its text, not by a fixed
+                            // figure: a long line wraps and used to spill over
+                            // the line below. The measured height feeds the
+                            // scroll anchor instead.
+                            let mut content = 0.0_f32;
+                            if gap {
+                                ui.row(
+                                    BoxOpts::new()
+                                        .width(Size::Fill)
+                                        .height(Size::Px(LINE_HEIGHT * 0.4)),
+                                    |_| {},
+                                );
+                                content = LINE_HEIGHT * 0.4;
+                            } else {
+                                ui.row(BoxOpts::new().width(Size::Fill), |ui| {
                                     // Nari centres the words under the header,
                                     // the way Nora does; two spacers split the
                                     // spare width evenly.
@@ -262,8 +252,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                                         // without the index their ids collide
                                         // and hovering one lights both.
                                         ui.with_id_int(index as i32, |ui| {
-                                            if gap {
-                                            } else if is_active {
+                                            if is_active {
                                                 ui.heading(&line.text, 2);
                                             } else if ui.button(
                                                 &line.text,
@@ -271,18 +260,21 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                                             ) {
                                                 seek = Some(line.time_ms);
                                             }
+                                            content = ui.last_rect().h;
                                             if let Some(row) = translation {
                                                 ui.muted(row);
+                                                content += ui.last_rect().h;
                                             }
                                         });
                                     });
                                     ui.spacer();
-                                },
-                            );
+                                });
+                            }
                             // The bar owns a full-width row of its own, so it is
                             // centred on the line by the list itself instead of
                             // hanging off the text's left edge.
                             lyric_progress(ui, progress);
+                            cursor += content + BAR_ROW + 2.0;
                             if let Some(time_ms) = seek {
                                 if time_ms >= 0 {
                                     state.seek_to(time_ms as f64 / 1000.0);
