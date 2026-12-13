@@ -1,0 +1,7 @@
+Show the last played song on the Home banner
+
+- the banner named the newest album while its "Now playing" line named a
+  different track, so the card contradicted itself
+- it now shows the last played song with its own cover, artists and tint, and
+  its Play/Shuffle buttons start that song
+- falls back to most played, then the first song, so a fresh library is fine

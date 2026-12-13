@@ -4,8 +4,7 @@
 
 use nari_core::ipc::{Album, Song};
 use ryuko::{
-    icons, BadgeOpts, BoxOpts, ButtonOpts, ButtonVariant, CardOpts, Color, ScrollOpts, Size, Token,
-    Ui,
+    icons, BoxOpts, ButtonOpts, ButtonVariant, CardOpts, Color, ScrollOpts, Size, Token, Ui,
 };
 
 use crate::pages::frame;
@@ -151,33 +150,13 @@ fn quick_tile(ui: &mut Ui, state: &mut State, song: &Song, ids: &[i64]) {
 /// The top of Home: the newest album as a tinted banner with its cover and a
 /// play button, the way Nora opens. The counts that used to sit in a loose
 /// heading line belong here.
-fn hero_bar(
-    ui: &mut Ui,
-    state: &mut State,
-    newest: Option<&Album>,
-    played: Option<&str>,
-    songs: usize,
-) {
-    let cover_tex = newest.and_then(|album| {
-        state
-            .library
-            .songs
-            .iter()
-            .find(|song| song.album.as_deref() == Some(album.title.as_str()))
-            .and_then(|song| state.cover(song))
-    });
-    // The banner takes the album's own accent at low alpha, so it reads as a
+fn hero_bar(ui: &mut Ui, state: &mut State, last: Option<&Song>, songs: usize) {
+    let cover_tex = last.and_then(|song| state.cover(song));
+    // The banner takes the song's own accent at low alpha, so it reads as a
     // tint of the cover instead of a second accent colour.
-    let tint = newest
-        .and_then(|album| {
-            state
-                .library
-                .songs
-                .iter()
-                .find(|song| song.album.as_deref() == Some(album.title.as_str()))
-                .and_then(|song| song.accent.as_deref())
-                .and_then(crate::theme::parse_hex)
-        })
+    let tint = last
+        .and_then(|song| song.accent.as_deref())
+        .and_then(crate::theme::parse_hex)
         .map(|(r, g, b)| Color::rgba(r, g, b, 56))
         .unwrap_or_else(|| Color::token(Token::AccentSubtle));
     let mut play = false;
@@ -199,17 +178,18 @@ fn hero_bar(
                     |ui| {
                         ui.spacer();
                         ui.muted("Welcome back");
-                        match newest {
-                            Some(album) => {
-                                ui.heading(&shorten(&album.title, 40), 1);
-                                // The album's own size belongs with its artist;
-                                // beside the library totals it read as a
-                                // duplicate count of the same thing.
-                                ui.secondary(&format!(
-                                    "{} · {}",
-                                    shorten(&album.artist_names.join(", "), 60),
-                                    count_label(album.song_count as usize, "song", "songs")
-                                ));
+                        match last {
+                            // The banner names the song that played last, not
+                            // the last album: the two disagreed while another
+                            // track was playing, which read as a bug.
+                            Some(song) => {
+                                ui.heading(&shorten(&song.title, 40), 1);
+                                let mut line = shorten(&song.artists.join(", "), 60);
+                                if let Some(album) = &song.album {
+                                    line.push_str(" · ");
+                                    line.push_str(&shorten(album, 40));
+                                }
+                                ui.secondary(&line);
                                 ui.muted(&format!(
                                     "{} · {} · {} artists",
                                     count_label(songs, "song", "songs"),
@@ -222,14 +202,8 @@ fn hero_bar(
                                 ui.secondary("Add a music folder in Settings to fill it.");
                             }
                         }
-                        if let Some(title) = played {
-                            ui.row(BoxOpts::new().gap(8.0), |ui| {
-                                ui.muted("Now playing");
-                                ui.badge(&shorten(title, 40), BadgeOpts::new());
-                            });
-                        }
                         ui.row(BoxOpts::new().gap(8.0), |ui| {
-                            if newest.is_some()
+                            if last.is_some()
                                 && ui.button(
                                     "Play",
                                     ButtonOpts::new()
@@ -239,7 +213,7 @@ fn hero_bar(
                             {
                                 play = true;
                             }
-                            if newest.is_some()
+                            if last.is_some()
                                 && ui.button("Shuffle", ButtonOpts::new().icon(icons::SHUFFLE))
                             {
                                 shuffle = true;
@@ -251,14 +225,14 @@ fn hero_bar(
             });
         },
     );
-    if let Some(album) = newest {
-        if play {
-            state.play_album(album.id);
-        }
-        if shuffle {
-            state.play_album(album.id);
-            state.queue.shuffle();
-            state.apply_queue();
+    if let Some(song) = last {
+        if play || shuffle {
+            let id = song.id;
+            let ids: Vec<i64> = state.library.songs.iter().map(|song| song.id).collect();
+            state.play_from(&ids, id);
+            if shuffle {
+                state.shuffle_now();
+            }
         }
     }
 }
@@ -295,7 +269,15 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         .cloned()
         .collect::<Vec<_>>();
     let songs = state.library.songs.len();
-    let played = state.now_playing().map(|song| song.title.clone());
+    // Last played, then most played, then anything: a fresh library has no
+    // history but still has songs to show.
+    let last = state
+        .library
+        .recent
+        .first()
+        .or_else(|| state.library.most_played.first())
+        .or_else(|| state.library.songs.first())
+        .cloned();
 
     frame(ui, |ui| {
         // One scroll for the whole page: nested scroll areas steal the wheel and
@@ -308,7 +290,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                 .gap(16.0)
                 .fade_edges(true),
             |ui| {
-                hero_bar(ui, state, albums.first(), played.as_deref(), songs);
+                hero_bar(ui, state, last.as_ref(), songs);
 
                 ui.row(BoxOpts::new().width(Size::Fill).gap(14.0), |ui| {
                     let favorites = state
