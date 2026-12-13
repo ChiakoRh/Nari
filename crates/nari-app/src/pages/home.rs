@@ -201,13 +201,10 @@ fn now_next_card(ui: &mut Ui, state: &mut State, label: &str, song: Option<&Song
 /// heading line belong here.
 fn hero_bar(ui: &mut Ui, state: &mut State, last: Option<&Song>, songs: usize) {
     let cover_tex = last.and_then(|song| state.cover(song));
-    // The banner takes the song's own accent at low alpha, so it reads as a
-    // tint of the cover instead of a second accent colour.
-    let tint = last
-        .and_then(|song| song.accent.as_deref())
-        .and_then(crate::theme::parse_hex)
-        .map(|(r, g, b)| Color::rgba(r, g, b, 56))
-        .unwrap_or_else(|| Color::token(Token::AccentSubtle));
+    // The banner takes the theme's control colour at low alpha. It used to read
+    // `song.accent`, the single swatch stored before the six-role rule, so a
+    // grey room got a warm brown banner from a colour the theme no longer uses.
+    let tint = Color::token(Token::AccentSubtle);
     let mut play = false;
     let mut shuffle = false;
     ui.boxed(
