@@ -79,6 +79,9 @@ struct Swatch {
     population: u32,
 }
 
+/// RGB to HSLA with the hue **in degrees**, the unit `Roles.hue` and
+/// `theme::hsl` use. `hsl_to_rgb` takes it in turns instead; the division
+/// happens at that call site so the two conventions never meet except here.
 fn rgb_to_hsl((red, green, blue): (u8, u8, u8)) -> (f32, f32, f32) {
     let r = red as f32 / 255.0;
     let g = green as f32 / 255.0;
@@ -102,9 +105,10 @@ fn rgb_to_hsl((red, green, blue): (u8, u8, u8)) -> (f32, f32, f32) {
     } else {
         ((r - g) / delta + 4.0) / 6.0
     };
-    (hue, saturation, luma)
+    (hue * 360.0, saturation, luma)
 }
 
+/// HSL to RGB; `hue` is in turns (0..=1), not degrees.
 fn hsl_to_rgb(hue: f32, saturation: f32, luma: f32) -> (u8, u8, u8) {
     if saturation <= 0.0 {
         let value = (luma * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -482,6 +486,9 @@ pub struct Rule {
     pub dimmer_from: f32,
     pub dimmer_to: f32,
     pub dimmer_floor: f32,
+    /// A light cover must not take a near-white swatch as its control: the
+    /// button would be a pale shape with the page's own light label on it.
+    pub control_max_lightness: f32,
 }
 
 pub const RULE: Rule = Rule {
@@ -496,6 +503,7 @@ pub const RULE: Rule = Rule {
     dimmer_from: 90.0,
     dimmer_to: 97.0,
     dimmer_floor: 0.30,
+    control_max_lightness: 0.60,
 };
 
 /// What the interface should be made of: a room plus one control colour.
@@ -621,6 +629,9 @@ pub fn roles_with(analysis: &Analysis, rule: &Rule) -> Roles {
             if lightness_of < 0.40 {
                 continue;
             }
+            if light && lightness_of > rule.control_max_lightness {
+                continue;
+            }
             if pass == 0 && hue_gap(hue_of, hue) < 25.0 {
                 continue;
             }
@@ -698,6 +709,31 @@ mod tests {
     }
 
     #[test]
+    fn the_room_hue_is_degrees_not_turns() {
+        // \`theme::hsl\` reads degrees; a hue in turns lands next to zero and
+        // paints every room red, whatever the cover looks like.
+        let swatches: Swatches = [
+            Some((0, 200, 0)),
+            None,
+            None,
+            Some((250, 250, 250)),
+            None,
+            None,
+        ];
+        let roles = roles(&analysis(
+            swatches,
+            [0.6, 0.0, 0.0, 0.1, 0.0, 0.0],
+            0.3,
+            0.2,
+        ));
+        assert!(
+            (roles.hue - 120.0).abs() < 2.0,
+            "green cover gave hue {}",
+            roles.hue
+        );
+    }
+
+    #[test]
     fn meta_round_trips_through_text() {
         let meta = Meta {
             median: 0.3333,
@@ -755,6 +791,33 @@ mod tests {
         ));
         assert!(roles.light);
         assert!((roles.lightness - RULE.ink_lightness).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_light_cover_does_not_take_a_near_white_control() {
+        // Patient A: a bright cover whose only covered swatch is nearly white.
+        // It reads as a button made of paper, so the ink colour has to carry
+        // the control instead.
+        let swatches: Swatches = [
+            None,
+            Some((251, 228, 228)),
+            None,
+            Some((120, 128, 150)),
+            None,
+            Some((34, 40, 52)),
+        ];
+        let roles = roles(&analysis(
+            swatches,
+            [0.0, 0.55, 0.0, 0.30, 0.0, 0.15],
+            0.86,
+            0.61,
+        ));
+        assert!(roles.light);
+        let accent = roles.accent.expect("an accent");
+        assert!(
+            rgb_to_hsl(accent).2 <= RULE.control_max_lightness,
+            "control stayed near white: {accent:?}"
+        );
     }
 
     #[test]

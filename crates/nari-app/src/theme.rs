@@ -124,12 +124,14 @@ pub const VARIANTS: [Variant; 12] = [
     },
 ];
 
-/// The colour a variant would use for this cover, for the setting's swatches.
-pub fn variant_color(accent: (u8, u8, u8), variant: Variant) -> Color {
-    let (hue, saturation, _) = rgb_to_hsl(accent);
+/// The colour a variant shows in the settings: the room's hue, since that is
+/// what the page itself paints, blended towards the variant's own tone. It used
+/// to take the single accent swatch, so the twelve swatches could show a yellow
+/// family above a page the rule had painted red.
+pub fn variant_color(spec: ThemeSpec, variant: Variant) -> Color {
     hsl(
-        hue,
-        saturation * 0.5 + variant.saturation * 0.5,
+        spec.hue,
+        spec.saturation * 0.5 + variant.saturation * 0.5,
         variant.lightness,
     )
 }

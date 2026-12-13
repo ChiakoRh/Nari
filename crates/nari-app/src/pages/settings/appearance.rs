@@ -82,8 +82,8 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         );
         divider(ui);
 
-        match state.accent {
-            Some(accent) => {
+        match state.theme_spec() {
+            Some(spec) => {
                 option(
                     ui,
                     "Palette",
@@ -99,7 +99,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                         |ui| {
                             for (offset, variant) in row.iter().enumerate() {
                                 let index = base * 6 + offset;
-                                let color = theme::variant_color(accent, *variant);
+                                let color = theme::variant_color(spec, *variant);
                                 let clicked = ui.card(
                                     ryuko::CardOpts::new()
                                         .id(format!("variant-{index}"))
