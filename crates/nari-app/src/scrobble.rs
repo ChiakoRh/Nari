@@ -164,7 +164,7 @@ impl Scrobbler {
                 // observation) started earlier than now; the clock in the
                 // Discord presence and the scrobble timestamp both need the
                 // real start.
-                let back = position.max(0.0).min(86_400.0) as i64;
+                let back = position.clamp(0.0, 86_400.0) as i64;
                 self.listening = Some(Listening {
                     song,
                     started_at: nari_core::db::now_secs() - back,

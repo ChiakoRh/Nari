@@ -1440,18 +1440,18 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "ryuko"
-version = "0.4.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b23ba17071073d9265f1d5aa407d9f257df93e84de067a8f439672e9c8bfde0"
+checksum = "8730a515a5dd84984a119e31095fe49299564b3a64c0f77ff4eda6d29b2d3b71"
 dependencies = [
  "ryuko-sys",
 ]
 
 [[package]]
 name = "ryuko-sys"
-version = "0.4.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "853375d2f6e25b13c810fc5231cb4b1a3b81f45f64b8ad72a7fbebefb219ab55"
+checksum = "e146005f9f3c76d953a894c120e90e23402bd52630b1dd08ce1c75a51e631ebe"
 dependencies = [
  "cc",
 ]
