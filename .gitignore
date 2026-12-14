@@ -61,3 +61,6 @@ Thumbs.db
 /tauri-app
 /tauri-spike
 commitmsg.txt
+# Root-level scratch scripts and the palette lab page
+/*.ps1
+/palette-lab.html

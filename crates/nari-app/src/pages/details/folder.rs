@@ -16,11 +16,14 @@ pub fn folder(ui: &mut Ui, state: &mut State, id: i64) {
         });
         return;
     };
+    // A path comparison, not a string prefix: "C:\Music\Rock" is a prefix of
+    // "C:\Music\Rockabilly" as text but not as a directory.
+    let root = std::path::Path::new(&folder.path);
     let songs: Vec<Song> = state
         .library
         .songs
         .iter()
-        .filter(|song| song.path.starts_with(&folder.path))
+        .filter(|song| std::path::Path::new(&song.path).starts_with(root))
         .cloned()
         .collect();
     let ids: Vec<i64> = songs.iter().map(|song| song.id).collect();

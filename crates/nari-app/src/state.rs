@@ -404,19 +404,31 @@ impl TagForm {
         }
     }
 
-    /// Only fields the user actually typed something into reach the writer, so
-    /// an empty field clears the tag rather than being silently skipped.
-    pub fn to_edit(&self) -> nari_core::tags::TagEdit {
-        nari_core::tags::TagEdit {
+    /// Every field reaches the writer, so an emptied one clears the tag. A
+    /// number that cannot be read is an error rather than a silent skip: the
+    /// old code sent `None`, which the writer treats as "leave it alone", and
+    /// a cleared year came back on the next scan.
+    pub fn to_edit(&self) -> std::result::Result<nari_core::tags::TagEdit, String> {
+        /// Zero clears the frame; no year, track or disc is numbered 0.
+        fn number(text: &str, label: &str) -> std::result::Result<Option<i64>, String> {
+            let text = text.trim();
+            if text.is_empty() {
+                return Ok(Some(0));
+            }
+            text.parse::<i64>()
+                .map(Some)
+                .map_err(|_| format!("{label} must be a number"))
+        }
+        Ok(nari_core::tags::TagEdit {
             title: Some(self.title.as_str().trim().to_string()),
             artists: Some(split_list(self.artists.as_str())),
             album: Some(self.album.as_str().trim().to_string()),
             album_artists: Some(split_list(self.album_artists.as_str())),
-            year: self.year.as_str().trim().parse().ok(),
-            track_number: self.track.as_str().trim().parse().ok(),
-            disk_number: self.disk.as_str().trim().parse().ok(),
+            year: number(self.year.as_str(), "Year")?,
+            track_number: number(self.track.as_str(), "Track")?,
+            disk_number: number(self.disk.as_str(), "Disc")?,
             genres: Some(split_list(self.genres.as_str())),
-        }
+        })
     }
 }
 
@@ -439,6 +451,34 @@ pub struct Library {
 impl Library {
     pub fn song(&self, id: i64) -> Option<&Song> {
         self.songs.iter().find(|song| song.id == id)
+    }
+
+    /// The album a song belongs to. Titles repeat across artists ("Greatest
+    /// Hits"), so a matching album artist decides before the bare title does;
+    /// the old title-only lookup opened whichever album sorted first.
+    pub fn album_of(&self, song: &Song) -> Option<&Album> {
+        let title = song.album.as_deref()?;
+        let credited = if song.album_artists.is_empty() {
+            &song.artists
+        } else {
+            &song.album_artists
+        };
+        let mut fallback: Option<&Album> = None;
+        for album in &self.albums {
+            if !album.title.eq_ignore_ascii_case(title) {
+                continue;
+            }
+            if credited.iter().any(|name| {
+                album
+                    .artist_names
+                    .iter()
+                    .any(|other| other.eq_ignore_ascii_case(name))
+            }) {
+                return Some(album);
+            }
+            fallback.get_or_insert(album);
+        }
+        fallback
     }
 
     pub fn artist(&self, id: i64) -> Option<&Artist> {
@@ -705,6 +745,11 @@ pub struct State {
     pub rename_for: Option<i64>,
     /// The play/pause volume ramp, when one is running.
     fade: Option<Fade>,
+    /// A slider drag changes a setting on every frame, and each write is a
+    /// synchronous SQLite commit. The first change of a burst is written at
+    /// once, the rest wait until the value has been quiet for a moment.
+    settings_dirty: bool,
+    settings_dirty_at: std::time::Instant,
     /// Window placement is restored once; CUI centres the window before that.
     pub placement_restored: bool,
     /// Idle frames are rare, so placement is sampled on a clock rather than
@@ -829,6 +874,8 @@ impl Default for State {
             add_to_playlist_song: None,
             delete_song: None,
             fade: None,
+            settings_dirty: false,
+            settings_dirty_at: std::time::Instant::now(),
             placement_restored: false,
             placement_checked: std::time::Instant::now(),
             rename_buffer: ryuko::TextBuffer::new(""),

@@ -55,12 +55,49 @@ pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
     // both pointers the API reads come from them.
     let code = unsafe { SHFileOperationW(&mut operation) };
     if code != 0 {
-        return Err(io::Error::from_raw_os_error(code));
+        return Err(io::Error::other(describe(code, operation.any_operations_aborted)));
     }
     if operation.any_operations_aborted != 0 {
         return Err(io::Error::other("the delete was cancelled"));
     }
     Ok(())
+}
+
+/// `SHFileOperationW` returns its own `DE_*` codes, not a `GetLastError`
+/// number, so `io::Error::from_raw_os_error` used to label each failure with
+/// whatever unrelated Windows error shared the number.
+#[cfg(windows)]
+fn describe(code: i32, aborted: i32) -> String {
+    let text = match code {
+        0x71 => "the source and target are the same file",
+        0x72 => "only one target can be given for several sources",
+        0x73 => "source and target are different folders",
+        0x74 => "the source is a root folder",
+        0x75 => "the operation was cancelled",
+        0x76 => "the target folder is inside a source folder",
+        0x78 => "access to the file was denied",
+        0x79 => "the path is too deep",
+        0x7A => "the same file was given more than once",
+        0x7C => "the path is invalid",
+        0x7D => "the file is already in that folder",
+        0x7E => "the target folder name is an existing file",
+        0x7F => "the file name is an existing folder",
+        0x81 => "the file name is too long",
+        0x82 => "the target is a CD-ROM",
+        0x83 => "the target is a DVD",
+        0x84 => "the target is a recordable CD",
+        0x85 => "the file is too large for the target",
+        0x86 => "the file is on a CD-ROM",
+        0x87 => "the file is on a DVD",
+        0x88 => "the file is on a recordable CD",
+        0x10000 => "the operation was cancelled",
+        0x10001 => "some files were not deleted",
+        other => return format!("the delete failed with code {other:#x}"),
+    };
+    if aborted != 0 && code != 0x75 && code != 0x10000 {
+        return format!("{text}; the shell also reported a cancel");
+    }
+    text.to_string()
 }
 
 /// Only Windows has a Recycle Bin; elsewhere this reports the gap instead of

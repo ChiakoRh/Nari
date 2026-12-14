@@ -62,14 +62,29 @@ pub fn write_file_tags(path: &Path, edit: &TagEdit) -> Result<()> {
     if let Some(album) = &edit.album {
         tag.set_album(album.clone());
     }
+    // Zero means "no value": the editor has no way to name a missing number,
+    // so an emptied field arrives as 0 and has to remove the frame instead of
+    // writing a literal zero into the file.
     if let Some(year) = edit.year {
-        tag.set_year(year.clamp(0, u16::MAX as i64) as u32);
+        if year <= 0 {
+            tag.remove_year();
+        } else {
+            tag.set_year(year.clamp(0, u16::MAX as i64) as u32);
+        }
     }
     if let Some(track) = edit.track_number {
-        tag.set_track(track.clamp(0, u32::MAX as i64) as u32);
+        if track <= 0 {
+            tag.remove_track();
+        } else {
+            tag.set_track(track.clamp(0, u32::MAX as i64) as u32);
+        }
     }
     if let Some(disk) = edit.disk_number {
-        tag.set_disk(disk.clamp(0, u32::MAX as i64) as u32);
+        if disk <= 0 {
+            tag.remove_disk();
+        } else {
+            tag.set_disk(disk.clamp(0, u32::MAX as i64) as u32);
+        }
     }
     if let Some(genres) = &edit.genres {
         tag.set_genre(join(genres));

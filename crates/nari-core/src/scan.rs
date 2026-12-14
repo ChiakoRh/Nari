@@ -360,12 +360,24 @@ fn scan_file(
         db.conn.last_insert_rowid()
     };
 
-    if let Some(cover) = save_cover(tag, path) {
-        db.conn.execute(
-            "UPDATE songs SET cover_path = ?1, accent = ?2, palette = ?3, palette_meta = ?4
-             WHERE id = ?5",
-            params![cover.path, cover.accent, cover.palette, cover.meta, song_id],
-        )?;
+    match save_cover(tag, path) {
+        Some(cover) => {
+            db.conn.execute(
+                "UPDATE songs SET cover_path = ?1, accent = ?2, palette = ?3, palette_meta = ?4
+                 WHERE id = ?5",
+                params![cover.path, cover.accent, cover.palette, cover.meta, song_id],
+            )?;
+        }
+        None => {
+            // The artwork was removed from the file. Leaving the old row
+            // behind kept showing a cover the file no longer has, and the
+            // palette built from it.
+            db.conn.execute(
+                "UPDATE songs SET cover_path = NULL, accent = NULL, palette = NULL,
+                 palette_meta = NULL WHERE id = ?1 AND cover_path IS NOT NULL",
+                [song_id],
+            )?;
+        }
     }
 
     for name in &artists {

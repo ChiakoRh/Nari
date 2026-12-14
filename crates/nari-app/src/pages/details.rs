@@ -96,20 +96,17 @@ fn detail_header(
                 if ui.button("Shuffle", ButtonOpts::new().icon(icons::SHUFFLE)) {
                     if let Some(first) = ids.first().copied() {
                         state.play_from(ids, first);
-                        state.queue.shuffle();
-                        state.apply_queue();
+                        // Follows the shuffle mode setting, like every other
+                        // shuffle button.
+                        state.shuffle_now();
                     }
                 }
                 if ui.button("Queue", ButtonOpts::new().icon(icons::LIST)) {
-                    for id in ids {
-                        if let Some(song) = state.library.song(*id) {
-                            state.queue.append(nari_core::queue::QueueEntry {
-                                song_id: song.id,
-                                path: song.path.clone(),
-                            });
-                        }
-                    }
-                    state.toast("Added to queue");
+                    // mpv keeps its own copy of the list, so this also hands
+                    // the songs to it; before, the queue page showed them and
+                    // playback never reached them.
+                    let added = state.queue_ids(ids);
+                    state.toast(format!("Added {added} tracks to the queue"));
                 }
             });
         });

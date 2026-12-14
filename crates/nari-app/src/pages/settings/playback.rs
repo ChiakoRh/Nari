@@ -62,7 +62,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             SliderOpts::new().step(0.05).format("{:.2}x"),
         ) {
             state.settings.playback_rate = rate as f64;
-            state.save_settings();
+            state.save_settings_soon();
             if let Some(player) = state.player.as_ref() {
                 let _ = player.set_rate(rate as f64);
             }
@@ -129,7 +129,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         let mut changed = false;
         if switch_option(
             ui,
-            3,
+            41,
             "Enabled",
             "Applies the ten bands below to playback.",
             &mut state.settings.equalizer.enabled,
@@ -199,7 +199,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
         );
 
         if changed {
-            state.save_settings();
+            state.save_settings_soon();
             if let Some(player) = state.player.as_ref() {
                 let gains: Vec<f64> = if state.settings.equalizer.enabled {
                     state

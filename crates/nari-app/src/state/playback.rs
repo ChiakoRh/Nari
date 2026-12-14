@@ -131,7 +131,13 @@ impl State {
                 path: song.path.clone(),
             })
             .collect();
-        let start = ids.iter().position(|id| *id == song_id).unwrap_or(0);
+        // The index comes from the list that was actually built. An id the
+        // library no longer holds is dropped by the filter, and counting on
+        // `ids` then pointed mpv at a different track than the one clicked.
+        let start = entries
+            .iter()
+            .position(|entry| entry.song_id == song_id)
+            .unwrap_or(0);
         self.queue.load(entries, start);
 
         if let Some(player) = self.player.as_ref() {
@@ -262,13 +268,15 @@ impl State {
         self.seek_to(target);
     }
 
+    /// Volume from the slider or a shortcut. A drag fires on every frame, so
+    /// the write is deferred the way every other dragged slider defers it.
     pub fn set_volume(&mut self, volume: f64) {
         self.volume = volume.clamp(0.0, 100.0);
         self.settings.volume = self.volume;
         if let Some(player) = self.player.as_ref() {
             let _ = player.set_volume(self.volume);
         }
-        self.save_settings();
+        self.save_settings_soon();
     }
 
     pub fn toggle_mute(&mut self) {
@@ -346,6 +354,10 @@ impl State {
             self.mpv_order = order;
             return;
         }
+        // A reload starts the current track again at zero and, because
+        // `load_queue` clears pause, started playback even when the listener had
+        // paused. Both are restored here.
+        let (resume_at, was_playing) = (self.position, self.playing);
         let paths: Vec<&str> = self
             .queue
             .entries()
@@ -353,9 +365,121 @@ impl State {
             .map(|entry| entry.path.as_str())
             .collect();
         if player.load_queue(&paths).is_ok() {
-            let _ = player.play_index(self.queue.position());
+            if player.play_index(self.queue.position()).is_ok() {
+                if resume_at > 1.0 {
+                    let _ = player.seek_to(resume_at);
+                }
+                if !was_playing {
+                    let _ = player.pause();
+                }
+            }
             self.mpv_order = order;
         }
+    }
+
+    /// Empties the queue. mpv's own list is left behind on purpose; only its
+    /// remembered order is dropped, so the next load is not diffed against a
+    /// list that no longer exists.
+    pub fn clear_queue(&mut self) {
+        self.queue.clear();
+        self.mpv_order.clear();
+        self.now_path = None;
+        self.playing = false;
+        if let Some(player) = self.player.as_ref() {
+            let _ = player.stop();
+        }
+    }
+
+    /// Puts a song directly after the playing one, in the app queue and in
+    /// mpv's own copy. Without the second half "Play next" looked right on the
+    /// queue page and the following track came from somewhere else.
+    pub fn play_next_song(&mut self, song_id: i64) {
+        let Some(path) = self.song_path(song_id) else {
+            return;
+        };
+        self.queue.play_next(nari_core::queue::QueueEntry {
+            song_id,
+            path: path.clone(),
+        });
+        if self.now_path.is_none() {
+            return;
+        }
+        let placed = {
+            let Some(player) = self.player.as_ref() else {
+                return;
+            };
+            player
+                .append_to_queue(std::path::Path::new(&path))
+                .and_then(|()| {
+                    let last = player.playlist_length().saturating_sub(1);
+                    let at = player
+                        .playlist_position()
+                        .map(|position| position + 1)
+                        .unwrap_or(last)
+                        .min(last);
+                    if at < last {
+                        player.move_playlist_entry(last, at)?;
+                    }
+                    Ok(at)
+                })
+                .ok()
+        };
+        match placed {
+            Some(at) => {
+                let at = at.min(self.mpv_order.len());
+                self.mpv_order.insert(at, song_id);
+            }
+            // mpv refused: a reload is the only way back to a known order.
+            None => self.apply_queue(),
+        }
+    }
+
+    /// Hands songs that were just queued to mpv, so the queue page and the
+    /// player agree about what comes next. With nothing loaded there is
+    /// nothing to extend: the next play loads the list itself.
+    pub fn extend_mpv_queue(&mut self, entries: &[nari_core::queue::QueueEntry]) {
+        if self.now_path.is_none() || entries.is_empty() {
+            return;
+        }
+        let sent = match self.player.as_ref() {
+            Some(player) => entries.iter().all(|entry| {
+                player
+                    .append_to_queue(std::path::Path::new(&entry.path))
+                    .is_ok()
+            }),
+            None => false,
+        };
+        if sent {
+            self.mpv_order
+                .extend(entries.iter().map(|entry| entry.song_id));
+        } else {
+            // mpv refused the append (its playlist drifted); a reload is the
+            // only way back to a known state.
+            self.apply_queue();
+        }
+    }
+
+    /// Drops a song from the queue, so a deleted file cannot be played from
+    /// it. `Queue::remove` keeps the playhead on the same song.
+    pub fn forget_in_queue(&mut self, song_id: i64) {
+        let mut index = 0;
+        while index < self.queue.entries().len() {
+            if self.queue.entries()[index].song_id == song_id {
+                self.queue.remove(index);
+            } else {
+                index += 1;
+            }
+        }
+        if self.queue.entries().is_empty() {
+            if let Some(player) = self.player.as_ref() {
+                let _ = player.stop();
+            }
+            self.mpv_order.clear();
+            self.playing = false;
+            self.now_path = None;
+            return;
+        }
+        self.apply_queue();
     }
 
     /// Minutes until playback pauses, or `None` to cancel. The deadline lives in
@@ -457,11 +581,13 @@ impl State {
                 let _ = player.stop();
             }
             self.now_path = None;
+            self.playing = false;
         }
         match nari_core::trash::move_to_recycle_bin(std::path::Path::new(&path)) {
             Ok(()) => {
                 self.write(|db| queries::delete_song(db, song_id), "remove the song");
                 self.library.songs.retain(|song| song.id != song_id);
+                self.forget_in_queue(song_id);
                 self.toast("Moved to the Recycle Bin");
             }
             Err(error) => {

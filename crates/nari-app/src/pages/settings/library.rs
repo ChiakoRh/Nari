@@ -74,8 +74,19 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                     "Rescan all folders",
                     ButtonOpts::new().icon(icons::REFRESH_CW),
                 ) {
-                    if let Some(first) = state.library.folders.first() {
-                        let path = first.path.clone();
+                    let paths: Vec<String> = state
+                        .library
+                        .folders
+                        .iter()
+                        .filter(|folder| !folder.is_blacklisted)
+                        .map(|folder| folder.path.clone())
+                        .collect();
+                    if paths.is_empty() {
+                        state.toast("No folder to scan");
+                    }
+                    // Every folder, not the first one the list happened to
+                    // hold; the button says all of them.
+                    for path in paths {
                         state.scan_folder(path);
                     }
                 }

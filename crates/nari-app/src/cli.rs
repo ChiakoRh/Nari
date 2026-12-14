@@ -22,18 +22,27 @@ pub fn run(args: &[String]) -> Option<i32> {
                 1
             }
         }),
-        Some("--scan") => args.get(2).map(|folder| {
-            let run = Database::open()
-                .and_then(|db| scan::scan_folder(&db, Path::new(folder), DEFAULT_MUSIC_EXTENSIONS));
-            match run {
-                Ok(summary) => {
-                    println!("{summary:?}");
-                    0
+        Some("--scan") => Some(match args.get(2) {
+            Some(folder) => {
+                let run = Database::open().and_then(|db| {
+                    scan::scan_folder(&db, Path::new(folder), DEFAULT_MUSIC_EXTENSIONS)
+                });
+                match run {
+                    Ok(summary) => {
+                        println!("{summary:?}");
+                        0
+                    }
+                    Err(error) => {
+                        eprintln!("scan failed: {error}");
+                        1
+                    }
                 }
-                Err(error) => {
-                    eprintln!("scan failed: {error}");
-                    1
-                }
+            }
+            // Without a folder the old code fell through to opening the
+            // window, so a script saw a GUI instead of an error.
+            None => {
+                eprintln!("usage: nari --scan <folder>");
+                2
             }
         }),
         _ => None,

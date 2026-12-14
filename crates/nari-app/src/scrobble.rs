@@ -16,8 +16,12 @@ use nari_ipc::Song;
 
 /// Last.fm counts a track after half of it, or four minutes, whichever comes
 /// first; shorter tracks still need half. A zero duration means the tag had
-/// none, and then four minutes is the only sane floor.
+/// none, and then four minutes is the only sane floor. Tracks of 30 seconds or
+/// less are never accepted, so they are not sent at all.
 fn qualifies(played: f64, duration: f64) -> bool {
+    if duration > 0.0 && duration <= 30.0 {
+        return false;
+    }
     let half = if duration > 0.0 {
         duration * 0.5
     } else {
@@ -46,6 +50,9 @@ struct Listening {
     started_at: i64,
     played: f64,
     last_position: f64,
+    /// When `last_position` was read, so a stalled frame can be told from a
+    /// seek: the seconds it swallowed were still listened to.
+    seen: std::time::Instant,
     announced: bool,
 }
 
@@ -153,21 +160,33 @@ impl Scrobbler {
                 }
             }
             if let Some(song) = path.and_then(lookup) {
+                // A track picked up mid-way (resume, a seek before this
+                // observation) started earlier than now; the clock in the
+                // Discord presence and the scrobble timestamp both need the
+                // real start.
+                let back = position.max(0.0).min(86_400.0) as i64;
                 self.listening = Some(Listening {
                     song,
-                    started_at: nari_core::db::now_secs(),
+                    started_at: nari_core::db::now_secs() - back,
                     played: 0.0,
                     last_position: position,
                     announced: false,
+                    seen: std::time::Instant::now(),
                 });
             }
         }
 
         if let Some(listening) = self.listening.as_mut() {
+            let elapsed = listening.seen.elapsed().as_secs_f64();
+            listening.seen = std::time::Instant::now();
             if playing {
                 let delta = position - listening.last_position;
-                // A seek backwards or a jump forwards is not listening time.
-                if delta > 0.0 && delta < 3.0 {
+                // A seek backwards, or a jump forward that the wall clock
+                // cannot explain, is not listening time. The old fixed three
+                // second cut also threw away everything a stalled frame
+                // swallowed, and on this machine a stall lasts longer than
+                // that.
+                if delta > 0.0 && delta <= elapsed + 0.5 {
                     listening.played += delta;
                 }
                 if !listening.announced && settings.lastfm_enabled && settings.lastfm_now_playing {
@@ -206,5 +225,14 @@ mod tests {
         // A track with no duration only ever qualifies on the four minute mark.
         assert!(!qualifies(200.0, 0.0));
         assert!(qualifies(240.0, 0.0));
+    }
+
+    #[test]
+    fn a_track_lastfm_will_refuse_is_not_sent() {
+        // Last.fm ignores anything of 30 seconds or less, however much of it
+        // was heard, so the request is not made.
+        assert!(!qualifies(30.0, 30.0));
+        assert!(!qualifies(20.0, 20.0));
+        assert!(qualifies(20.0, 31.0));
     }
 }

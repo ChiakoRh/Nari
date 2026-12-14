@@ -45,14 +45,15 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             ui.heading("Queue", 1);
             ui.spacer();
             if ui.button("Shuffle", ButtonOpts::new().icon(icons::SHUFFLE)) {
-                state.shuffle_now();
-                state.toast("Queue shuffled");
+                if entries.len() < 2 {
+                    state.toast("Nothing to shuffle");
+                } else {
+                    state.shuffle_now();
+                    state.toast("Queue shuffled");
+                }
             }
             if ui.button("Clear", ButtonOpts::new().icon(icons::TRASH_2)) {
-                state.queue.clear();
-                if let Some(player) = state.player.as_ref() {
-                    let _ = player.stop();
-                }
+                state.clear_queue();
             }
         });
 

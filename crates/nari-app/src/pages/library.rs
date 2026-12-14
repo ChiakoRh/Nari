@@ -32,8 +32,8 @@ fn toolbar(ui: &mut Ui, state: &mut State, ids: &[i64], fields: &[(SortField, &s
         if ui.button("Shuffle", ButtonOpts::new().icon(icons::SHUFFLE)) {
             if let Some(first) = ids.first().copied() {
                 state.play_from(ids, first);
-                state.queue.shuffle();
-                state.apply_queue();
+                // Follows the shuffle mode setting, like every other shuffle.
+                state.shuffle_now();
             }
         }
         ui.spacer();
@@ -208,10 +208,16 @@ pub fn folders(ui: &mut Ui, state: &mut State) {
                     .library
                     .folders
                     .iter()
+                    .filter(|folder| !folder.is_blacklisted)
                     .map(|folder| folder.path.clone())
                     .collect();
-                if let Some(first) = paths.first() {
-                    state.scan_folder(first.clone());
+                // One job per folder: a single folder used to be scanned while
+                // the button said all of them.
+                if paths.is_empty() {
+                    state.toast("No folder to scan");
+                }
+                for path in paths {
+                    state.scan_folder(path);
                 }
             }
             ui.secondary("Music folder management lives on the Folders page.");
@@ -488,13 +494,14 @@ pub fn playlists(ui: &mut Ui, state: &mut State) {
 
 pub fn favorites(ui: &mut Ui, state: &mut State) {
     frame(ui, |ui| {
-        let songs: Vec<nari_core::ipc::Song> = state
-            .library
-            .songs
-            .iter()
-            .filter(|song| song.is_favorite)
-            .cloned()
-            .collect();
+        // The sort control on this page used to be decorative: the list was
+        // built from favourites only and never arranged.
+        let mut songs = arrange(
+            state.library.songs.clone(),
+            state.sort,
+            state.filter,
+        );
+        songs.retain(|song| song.is_favorite);
         page_header(ui, "Favorites", &count_label(songs.len(), "song", "songs"));
         let ids: Vec<i64> = songs.iter().map(|song| song.id).collect();
         toolbar(

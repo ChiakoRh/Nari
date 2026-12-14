@@ -95,11 +95,18 @@ pub fn monthly_plays(db: &Database, song_id: i64) -> Result<Vec<(i64, i64, i64)>
 }
 
 pub fn search_songs(db: &Database, query: &str) -> Result<Vec<Song>> {
-    let pattern = format!("%{}%", query.to_lowercase());
+    // LIKE reads % and _ as wildcards, so a search for "50%" or "a_b" matched
+    // far more than typed. The escape character is declared by the clause.
+    let escaped = query
+        .to_lowercase()
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let pattern = format!("%{escaped}%");
     let sql = format!(
-        "{SONG_SELECT} WHERE s.title_ci LIKE ?1 OR EXISTS \
+        "{SONG_SELECT} WHERE s.title_ci LIKE ?1 ESCAPE '\\' OR EXISTS \
          (SELECT 1 FROM artists_songs sa JOIN artists a ON a.id = sa.artist_id \
-          WHERE sa.song_id = s.id AND a.name_ci LIKE ?1) \
+          WHERE sa.song_id = s.id AND a.name_ci LIKE ?1 ESCAPE '\\') \
          ORDER BY s.title_ci, s.id LIMIT 500"
     );
     let mut statement = db.conn.prepare(&sql)?;

@@ -7,6 +7,8 @@ use super::*;
 impl State {
     /// Loads every library list and opens the player once.
     pub fn load(&mut self, ui: &mut ryuko::Ui) {
+        // Finishes a deferred slider write once the control has stopped moving.
+        self.flush_settings();
         if !self.library.loaded {
             self.library.loaded = true;
             if let Ok(db) = Database::open() {
@@ -284,12 +286,17 @@ impl State {
     /// Appends every id to the queue. Returns how many had a path.
     pub fn queue_ids(&mut self, ids: &[i64]) -> usize {
         let mut added = 0;
+        let mut appended = Vec::new();
         for id in ids {
             if let Some(path) = self.song_path(*id) {
-                self.queue
-                    .append(nari_core::queue::QueueEntry { song_id: *id, path });
+                let entry = nari_core::queue::QueueEntry { song_id: *id, path };
+                self.queue.append(entry.clone());
+                appended.push(entry);
                 added += 1;
             }
+        }
+        if added > 0 {
+            self.extend_mpv_queue(&appended);
         }
         added
     }
@@ -346,33 +353,25 @@ impl State {
         match action {
             RowAction::Play => self.play_from(ids, song_id),
             RowAction::PlayNext => {
-                if let Some(path) = self.song_path(song_id) {
-                    self.queue
-                        .play_next(nari_core::queue::QueueEntry { song_id, path });
-                    self.toast("Playing next");
-                }
+                self.play_next_song(song_id);
+                self.toast("Playing next");
             }
             RowAction::Queue => {
-                if let Some(path) = self.song_path(song_id) {
-                    self.queue
-                        .append(nari_core::queue::QueueEntry { song_id, path });
+                let added = self.queue_ids(&[song_id]);
+                if added == 0 {
+                    self.toast("That song is no longer in the library");
+                } else {
                     self.toast("Added to queue");
                 }
             }
             RowAction::Favorite => self.toggle_favorite(song_id),
             RowAction::Info => self.navigate(Page::SongInfo(song_id)),
             RowAction::Album => {
-                let album = self
+                let album_id = self
                     .library
                     .song(song_id)
-                    .and_then(|song| song.album.clone());
-                let album_id = album.and_then(|album| {
-                    self.library
-                        .albums
-                        .iter()
-                        .find(|entry| entry.title == album)
-                        .map(|entry| entry.id)
-                });
+                    .and_then(|song| self.library.album_of(song))
+                    .map(|album| album.id);
                 if let Some(album_id) = album_id {
                     self.navigate(Page::AlbumInfo(album_id));
                 }
@@ -440,12 +439,15 @@ impl State {
             RowAction::Delete => {
                 self.write(|db| queries::delete_song(db, song_id), "remove the song");
                 self.library.songs.retain(|song| song.id != song_id);
-                if self.now_playing().map(|song| song.id) == Some(song_id) {
+                let playing = self.now_playing().map(|song| song.id) == Some(song_id);
+                if playing {
                     if let Some(player) = self.player.as_ref() {
                         let _ = player.stop();
                     }
                     self.now_path = None;
+                    self.playing = false;
                 }
+                self.forget_in_queue(song_id);
                 self.toast("Removed from the library");
             }
         }

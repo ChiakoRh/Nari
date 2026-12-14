@@ -4,12 +4,34 @@
 
 use super::*;
 
-fn songs_of_album(state: &State, album: &str) -> Vec<Song> {
+fn songs_of_album(state: &State, album: &nari_core::ipc::Album) -> Vec<Song> {
+    // Titles repeat across artists ("Greatest Hits", "Live"), so the album
+    // artist has to match too; the title alone pulled in every other album
+    // that shared the name.
     let mut songs: Vec<Song> = state
         .library
         .songs
         .iter()
-        .filter(|song| song.album.as_deref() == Some(album))
+        .filter(|song| {
+            let title_matches = song
+                .album
+                .as_deref()
+                .is_some_and(|title| title.eq_ignore_ascii_case(&album.title));
+            if !title_matches {
+                return false;
+            }
+            let credited = if song.album_artists.is_empty() {
+                &song.artists
+            } else {
+                &song.album_artists
+            };
+            credited.iter().any(|name| {
+                album
+                    .artist_names
+                    .iter()
+                    .any(|other| other.eq_ignore_ascii_case(name))
+            })
+        })
         .cloned()
         .collect();
     songs.sort_by_key(|song| (song.disk_number, song.track_number, song.title.clone()));
@@ -28,7 +50,7 @@ pub fn album(ui: &mut Ui, state: &mut State, id: i64) {
         });
         return;
     };
-    let songs = songs_of_album(state, &album.title);
+    let songs = songs_of_album(state, &album);
     let ids: Vec<i64> = songs.iter().map(|song| song.id).collect();
     let texture = songs.first().and_then(|song| state.cover(song));
     let subtitle = format!(

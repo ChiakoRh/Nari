@@ -19,7 +19,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
 
         if switch_option(
             ui,
-            5,
+            8,
             "Close to tray",
             "The window hides to the notification area; quit from its menu.",
             &mut state.settings.close_to_tray,
@@ -30,7 +30,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
 
         if switch_option(
             ui,
-            5,
+            9,
             "Tray single click",
             "One click on the notification-area icon shows or hides the window.",
             &mut state.settings.tray_single_click,
@@ -123,7 +123,7 @@ pub fn page(ui: &mut Ui, state: &mut State) {
             SliderOpts::new().step(0.05).format("{:.2}x"),
         ) {
             state.settings.font_scale = scale;
-            state.save_settings();
+            state.save_settings_soon();
         }
         divider(ui);
 

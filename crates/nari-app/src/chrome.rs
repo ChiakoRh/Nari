@@ -230,12 +230,10 @@ pub(crate) fn player_bar(ui: &mut Ui, state: &mut State) {
                                     "Shuffle off"
                                 }),
                             ) {
-                                if shuffled {
-                                    state.queue.unshuffle();
-                                } else {
-                                    state.queue.shuffle();
-                                }
-                                state.apply_queue();
+                                // The setting decides whether a shuffle is
+                                // smart, so this goes through the one helper
+                                // that reads it.
+                                state.toggle_shuffle();
                             }
                             if ui.icon_button(
                                 icons::SKIP_BACK,

@@ -109,8 +109,9 @@ pub fn page(ui: &mut Ui, state: &mut State) {
                                     icons::SHUFFLE,
                                     ButtonOpts::new().tooltip("Shuffle"),
                                 ) {
-                                    state.queue.shuffle();
-                                    state.apply_queue();
+                                    // The smart mode is a setting, not a page
+                                    // choice, so this button follows it too.
+                                    state.shuffle_now();
                                     state.toast("Shuffled");
                                 }
                                 if ui.icon_button(

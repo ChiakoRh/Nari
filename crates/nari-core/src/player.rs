@@ -161,6 +161,13 @@ impl Player {
         Ok(())
     }
 
+    /// Adds one file to the end of mpv's own playlist. "Add to queue" used to
+    /// go through `load_queue`, which reloads the playing file and is audible.
+    pub fn append_to_queue(&self, path: &Path) -> Result<()> {
+        let path = path.to_string_lossy();
+        Ok(self.mpv.command("loadfile", &[&path, "append"])?)
+    }
+
     /// Moves one entry of mpv's own playlist. Unlike a reload this keeps the
     /// playing track playing, which is what a shuffle toggle has to do.
     pub fn move_playlist_entry(&self, from: usize, to: usize) -> Result<()> {

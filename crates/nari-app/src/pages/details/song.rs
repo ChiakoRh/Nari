@@ -37,9 +37,7 @@ pub fn song(ui: &mut Ui, state: &mut State, id: i64) {
                 });
                 if let Some(album) = &song.album {
                     if ui.button(album, ButtonOpts::new().variant(ButtonVariant::Ghost)) {
-                        if let Some(found) = state.library.albums.iter().find(|a| &a.title == album)
-                        {
-                            let album_id = found.id;
+                        if let Some(album_id) = state.library.album_of(&song).map(|a| a.id) {
                             state.navigate(Page::AlbumInfo(album_id));
                         }
                     }
@@ -57,10 +55,7 @@ pub fn song(ui: &mut Ui, state: &mut State, id: i64) {
                         state.toggle_favorite(id);
                     }
                     if ui.button("Queue", ButtonOpts::new().icon(icons::LIST)) {
-                        state.queue.append(nari_core::queue::QueueEntry {
-                            song_id: song.id,
-                            path: song.path.clone(),
-                        });
+                        state.queue_ids(&[id]);
                         state.toast("Added to queue");
                     }
                     if ui.button("Edit tags", ButtonOpts::new().icon(icons::PENCIL)) {
@@ -359,7 +354,16 @@ pub fn song_edit(ui: &mut Ui, state: &mut State, id: i64) {
         });
 
         if save {
-            let edit = form.to_edit();
+            let edit = match form.to_edit() {
+                Ok(edit) => edit,
+                Err(message) => {
+                    // The dialog stays open with the text as typed, so a typo
+                    // in one field does not throw away the other six.
+                    state.toast(message);
+                    state.tag_form = Some(form);
+                    return;
+                }
+            };
             let playing = state.now_playing().map(|now| now.id) == Some(id);
             let result = match &state.db {
                 Some(db) if playing => nari_core::tags::queue_write(db, id, &edit)

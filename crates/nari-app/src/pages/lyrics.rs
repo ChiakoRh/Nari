@@ -19,10 +19,10 @@ const LYRIC_SCALE: f32 = 1.45;
 /// moving the highlight never shifts the list.
 const BAR_ROW: f32 = 7.0;
 
-/// The thin bar under the active line. The painter runs after layout, so the
-/// fraction is captured by value rather than read from the state again.
 /// The bar under the active line. It spans the full list width and paints a
-/// short rule in the middle, so it lands centred under the line above it.
+/// short rule in the middle, so it lands centred under the line above it. The
+/// painter runs after layout, so the fraction is captured by value rather than
+/// read from the state again.
 fn lyric_progress(ui: &mut Ui, fraction: Option<f32>) {
     const BAR: f32 = 180.0;
     const HEIGHT: f32 = 3.0;

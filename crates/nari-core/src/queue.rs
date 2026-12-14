@@ -257,7 +257,17 @@ impl Default for Queue {
 /// Fisher-Yates over an xorshift generator. `rand` would be another dependency
 /// for one call, and shuffle quality here only has to be fair, not secure.
 fn shuffle_in_place(entries: &mut [QueueEntry]) {
-    let mut state = now_secs() as u64 | 1;
+    // Seeding from seconds alone gave the same order twice when the button was
+    // pressed again inside the same second, which read as "shuffle is broken".
+    // A per-call counter and the clock in nanoseconds both move between two
+    // presses.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.subsec_nanos() as u64)
+        .unwrap_or(0);
+    let mut state = now_secs() as u64 ^ nanos ^ (CALLS.fetch_add(1, Ordering::Relaxed) << 32) | 1;
     for index in (1..entries.len()).rev() {
         state ^= state << 13;
         state ^= state >> 7;

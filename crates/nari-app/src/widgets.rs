@@ -553,15 +553,7 @@ pub fn song_rows(ui: &mut Ui, state: &mut State, ids: &[i64], height: Size) {
                     .map(|artist| artist.id)
             });
             let album = song.album.clone().unwrap_or_default();
-            let album_title = song.album.clone();
-            let album_id = album_title.as_deref().and_then(|title| {
-                state
-                    .library
-                    .albums
-                    .iter()
-                    .find(|album| album.title == title)
-                    .map(|album| album.id)
-            });
+            let album_id = state.library.album_of(song).map(|album| album.id);
             let year = song.year.map(|year| year.to_string()).unwrap_or_default();
             let duration = song.duration_secs;
             let favorite = song.is_favorite;
@@ -681,8 +673,7 @@ pub fn album_tile(ui: &mut Ui, state: &mut State, album: &nari_core::ipc::Album,
         }
         if ui.menu_item("Shuffle and play", MenuItemOpts::new().icon(icons::SHUFFLE)) {
             state.play_album(album.id);
-            state.queue.shuffle();
-            state.apply_queue();
+            state.shuffle_now();
         }
         if ui.menu_item("Info", MenuItemOpts::new().icon(icons::INFO)) {
             state.navigate(Page::AlbumInfo(album.id));
@@ -732,8 +723,7 @@ pub fn artist_tile(ui: &mut Ui, state: &mut State, artist: &nari_core::ipc::Arti
         }
         if ui.menu_item("Shuffle and play", MenuItemOpts::new().icon(icons::SHUFFLE)) {
             state.play_artist(artist.id);
-            state.queue.shuffle();
-            state.apply_queue();
+            state.shuffle_now();
         }
         let like = if artist.is_favorite {
             "Unlike artist"

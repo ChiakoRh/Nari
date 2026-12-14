@@ -17,6 +17,28 @@ impl State {
         }
     }
 
+    /// For a control that reports a change on every frame of a drag: the first
+    /// step is written at once, the rest land in one write after the control
+    /// goes quiet.
+    pub fn save_settings_soon(&mut self) {
+        self.settings_dirty_at = std::time::Instant::now();
+        if !self.settings_dirty {
+            self.settings_dirty = true;
+            self.save_settings();
+        }
+    }
+
+    /// Called once per frame; writes the deferred settings change when the
+    /// control that made it has been quiet for 600 ms.
+    pub fn flush_settings(&mut self) {
+        if self.settings_dirty
+            && self.settings_dirty_at.elapsed() >= std::time::Duration::from_millis(600)
+        {
+            self.settings_dirty = false;
+            self.save_settings();
+        }
+    }
+
     /// The combination bound to a shortcut action. A stored string that cannot
     /// be read falls back to the shipped default rather than disabling the key.
     pub fn key_combo(&self, action: &str, default: &str) -> ryuko::KeyCombo {
